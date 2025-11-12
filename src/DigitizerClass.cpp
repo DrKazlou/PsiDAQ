@@ -691,7 +691,8 @@ bool V1730Digitizer::Init() {
     // Configure Extra Data 
     for (int ch = 0; ch < config->Nch; ch++) {
         ReadRegister(ExtraConfigAddress[ch], &reg_data);
-        reg_data = (reg_data & ~0x700) | (config->IsMaster ? (1 << 8) : (1 << 9)); // Master: 001, Slave: 010
+        //reg_data = (reg_data & ~0x700) | (config->IsMaster ? (1 << 8) : (1 << 9)); // Master: 001, Slave: 010
+		reg_data = (reg_data & ~0x700) | (1 << 9); // without FineTimeStamps - 001, with FineTimeStamps - 010
         WriteRegister(ExtraConfigAddress[ch], reg_data);
     }
 
@@ -823,7 +824,7 @@ bool V1730Digitizer::ReadData(std::vector<ProcessedEvent> &evts) {
 						evt.board = b;
 						
 						if (config->AcqMode != CAEN_DGTZ_DPP_ACQ_MODE_List){
-							ret = CAEN_DGTZ_DecodeDPPWaveforms(handle, &event[ch][0], waveforms);
+							ret = CAEN_DGTZ_DecodeDPPWaveforms(handle, &event[ch][n], waveforms);
             				if (ret != CAEN_DGTZ_Success) {
 	              		  		TThread::Lock();
                		 			new TGMsgBox(gClient->GetRoot(), window->GetMainFrame(), "Error", Form("V1730Digitizer::ReadData: ERR_DECODE_DPP_WAVEFORMS, ret=%i", ret), kMBIconStop, kMBOk);
@@ -835,8 +836,9 @@ bool V1730Digitizer::ReadData(std::vector<ProcessedEvent> &evts) {
         	    			for (uint32_t j = 0; j < waveforms->Ns; ++j) 
          		   	    		evt.trace[j] = static_cast<Double_t>(waveforms->Trace1[j]);
 						}	
-						//printf(" CH[%i]: RL %i Trace Size: %li", ch, waveforms->Ns, evt.trace.size());
-        	    		evt.timestamp = event[ch][n].TimeTag;
+						if (debug) printf("evt[%i] CH[%i]: RL %i Trace[13]: %0.0f TimeTag: %i\n", n, ch, waveforms->Ns, evt.trace[13], event[ch][n].TimeTag);
+						evt.timestamp = (((uint64_t)(event[ch][n].Extras & 0xFFFF0000)<<16) + event[ch][n].TimeTag * 2) * 1000 + 2 * (event[ch][n].Extras &~ 0xFFFFFC00); // extra time in picoseconds
+        	    		//evt.timestamp = event[ch][n].TimeTag;
 						evt.charge = event[ch][n].ChargeLong;
         	    		evt.eventCounter = window->GetAbsCount(b, ch);
          	 			evt.polarity = config->PulsePolarity[ch] == CAEN_DGTZ_PulsePolarityPositive ? 1 : -1;
@@ -1081,4 +1083,288 @@ void V1730Digitizer::FreeWaveforms() {
     }
 }
 
+RedPitayaDigitizer::RedPitayaDigitizer(WindowMain* w, RPDigiConfig* cfg)
+    : Digitizer(DeviceType::RedPitaya, w), config(cfg), buffer(nullptr), sock(-1) {}
 
+RedPitayaDigitizer::~RedPitayaDigitizer() {
+    Close();
+}
+
+bool RedPitayaDigitizer::Init() {
+	bool fManually = true;
+	
+    if (sock != -1) {
+        if (debug) printf("InitRedPitaya: Red Pitaya already initialized\n");
+        return true;
+    }
+if (!fManually){
+    char cmd[256];
+    snprintf(cmd, sizeof(cmd), "sshpass -p root ssh -o StrictHostKeyChecking=no root@%s 'systemctl stop daq_server.service; systemctl start daq_server.service'", config->ip_address);
+    //const char *cmd = "sshpass -p root ssh -o StrictHostKeyChecking=no root@rp-f0b468.local 'systemctl stop daq_server.service; systemctl start daq_server.service'";
+    int ret = system(cmd);
+    if (ret != 0) {
+        if (debug) fprintf(stderr, "** ERROR: failed to start server: %d\n", ret);
+        return false;
+    }
+}	
+    if (debug) printf("Sent init command: server started on Red Pitaya\n");
+
+    // Wait for server to start
+    sleep(1);
+
+    // Create socket
+    sock = socket(AF_INET, SOCK_STREAM, 0);
+    if (sock == -1) {
+        if (debug) fprintf(stderr, "** ERROR: could not create TCP socket: %s\n", strerror(errno));
+        return false;
+    }
+
+    // Set socket to non-blocking
+    int flags = fcntl(sock, F_GETFL, 0);
+    if (fcntl(sock, F_SETFL, flags | O_NONBLOCK) < 0) {
+        if (debug) fprintf(stderr, "** ERROR: could not set non-blocking mode: %s\n", strerror(errno));
+        close(sock);
+        sock = -1;
+        return false;
+    }
+
+    // Set up server address
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = inet_addr(config->ip_address);
+    addr.sin_port = htons(config->port);
+
+    // Initiate non-blocking connect with retries
+    int retries = 5;
+    int result;
+    while (retries-- > 0) {
+        result = connect(sock, (struct sockaddr *)&addr, sizeof(addr));
+        if (result == 0 || (result < 0 && errno != EINPROGRESS)) {
+            break;
+        }
+        fd_set writefds;
+        FD_ZERO(&writefds);
+        FD_SET(sock, &writefds);
+        struct timeval timeout;
+        timeout.tv_sec = 2;
+        timeout.tv_usec = 0;
+        result = select(sock + 1, NULL, &writefds, NULL, &timeout);
+        if (result > 0) {
+            int error;
+            socklen_t len = sizeof(error);
+            if (getsockopt(sock, SOL_SOCKET, SO_ERROR, &error, &len) < 0 || error != 0) {
+                result = -1;
+                errno = error;
+            } else {
+                result = 0;
+                break;
+            }
+        }
+        sleep(1);
+    }
+
+    if (result < 0) {
+        if (debug) fprintf(stderr, "** ERROR: connect failed: %s\n", strerror(errno));
+        close(sock);
+        sock = -1;
+        return false;
+    }
+
+    // Set socket back to blocking mode
+    if (fcntl(sock, F_SETFL, flags & ~O_NONBLOCK) < 0) {
+        if (debug) fprintf(stderr, "** ERROR: could not set blocking mode: %s\n", strerror(errno));
+        close(sock);
+        sock = -1;
+        return false;
+    }
+
+    // Allocate buffer
+    buffer = (uint32_t*)malloc(config->buffer_size * sizeof(uint32_t));
+    if (!buffer) {
+        if (debug) printf("Error: Failed to allocate Red Pitaya buffer\n");
+        close(sock);
+        sock = -1;
+        return false;
+    }
+
+    
+	SendCommand(CMD_DATA_RATE, config->data_rate); // 10 Hz
+	SendCommand(CMD_MODE, MODE_HIST); // histogram
+	SendCommand(CMD_DATA_SIZE, config->RecordLength | (config->Polarity<<13)); // Polarity before threshold
+	printf(" Thr:[%li][%li][%li][%li] Value: %li Extended:0x%8lx \n", config->thr[0], config->thr[1], config->thr[2], config->thr[3], (config->thr[0]<<0) | (config->thr[1]<<16) | (config->thr[2]<<32) | (config->thr[3]<<48),
+		  ((config->thr[0]<<0) | (config->thr[1]<<16) | (config->thr[2]<<32) | (config->thr[3]<<48)));
+	SendCommand(CMD_THR, ((config->thr[0]<<0) | (config->thr[1]<<16) | (config->thr[2]<<32) | (config->thr[3]<<48)) ); // threshold
+		
+
+    if (debug) printf("Socket connected and initial rate command sent\n");
+    handle = sock; // Use socket as handle
+    return true;
+}
+
+void RedPitayaDigitizer::Close() {
+    if (sock != -1) {
+		char cmd[256];
+    	snprintf(cmd, sizeof(cmd), "sshpass -p root ssh -o StrictHostKeyChecking=no root@%s 'systemctl stop daq_server.service'", config->ip_address);
+        //const char *cmd = "sshpass -p root ssh -o StrictHostKeyChecking=no root@rp-f0b468.local 'systemctl stop daq_server.service'";
+        int ret = system(cmd);
+        if (ret != 0) {
+            if (debug) fprintf(stderr, "** ERROR: failed to stop server: %d\n", ret);
+        } else {
+            if (debug) printf("daq_server.service stopped\n");
+        }
+        close(sock);
+        sock = -1;
+        handle = -1;
+    }
+    FreeBuffer();
+}
+
+void RedPitayaDigitizer::FreeBuffer() {
+    if (buffer) {
+        if (debug) printf("Freeing Red Pitaya buffer\n");
+        free(buffer);
+        buffer = nullptr;
+    }
+}
+
+bool RedPitayaDigitizer::ReadData(std::vector<ProcessedEvent> &evts) {
+//if (debug) printf("RedPitayaDigitizer::ReadData\n");
+	
+if (sock == -1 || !buffer) {
+	if (debug) printf("RedPitayaDigitizer::ReadData: Invalid socket or null buffer\n");
+    	return false;
+}
+
+size_t total_received = 0;
+size_t expected_size = config->buffer_size * sizeof(uint32_t);
+//uint32_t* buffer32 = (uint32_t*)buffer;
+char *recv_buf = (char *)buffer;
+
+	while (total_received < expected_size) {
+    	fd_set readfds;
+    	FD_ZERO(&readfds);
+    	FD_SET(sock, &readfds);
+    	struct timeval timeout;
+    	timeout.tv_sec = 1;
+    	timeout.tv_usec = 0;
+
+    	int ret = select(sock + 1, &readfds, NULL, NULL, &timeout);
+    	if (ret < 0) {
+        	if (debug) fprintf(stderr, "** ERROR: select failed: %s\n", strerror(errno));
+        	return false;
+    	}
+
+    	if (!FD_ISSET(sock, &readfds)) {
+        	return false; // No data available
+    	}
+
+		ssize_t size = recv(sock, recv_buf + total_received, expected_size - total_received, 0);
+    	if (size <= 0) {
+        	if (debug) fprintf(stderr, "** ERROR: recv failed: %s\n", size == 0 ? "connection closed" : strerror(errno));
+        	return false;
+    	}
+    	total_received += size;
+					
+		if (total_received > expected_size) {
+            if (debug) fprintf(stderr, "** ERROR: received more data than expected (%zu bytes)\n", total_received);
+            return false;
+        }
+	}	
+	
+    if (total_received == expected_size) {
+        
+		//window->SetStatistic(TString::Format(" Count Rate: %i Hz", buffer[1] & 0xFFFF));
+		window->SetStatistic(TString::Format("B[1]: 0x%08x N_TRACE: %i Count Rate: %i Hz", buffer[1], (buffer[1]>>20) & 0xFF, buffer[1] & 0xFFFF));
+				
+		int n_trace = (buffer[1]>>20) & 0xFF;
+                
+        if (config->mode == MODE_TRACE) { // trace
+        	for (int n = 0; n<n_trace; n++){
+				
+				ProcessedEvent evt;
+        		evt.channel = (buffer[1]>>16) & 0xF;
+        		evt.timestamp = buffer[0];
+				evt.polarity = config->Polarity == POSITIVE_POLARITY ? 1 : -1;
+				evt.trace.resize(config->RecordLength); // TRACE_BUFFER_SIZE - 2
+				
+            	for (int i = 0; i < config->RecordLength; i++) 
+                	evt.trace[i] = static_cast<Double_t>((int16_t)(buffer[2 + i + n * config->RecordLength] & 0xFFFF));
+				
+            	evts.push_back(std::move(evt));
+			}	
+        } else {//ampl histogram
+			ProcessedEvent evt;
+        	evt.channel = (buffer[1]>>16) & 0xF;
+        	evt.timestamp = buffer[0];
+			evt.polarity = config->Polarity == POSITIVE_POLARITY ? 1 : -1;  // negative, create option for config part
+            evt.trace.resize(8192); // HIST_BUFFER_SIZE - 2
+			
+            for (int i = 0; i < 8192; i++) {
+                evt.trace[i] = static_cast<Double_t>(buffer[2 + i]);
+            }
+			evts.push_back(std::move(evt));
+        }
+        
+        if (debug) printf("RedPitayaDigitizer::ReadData: Read %zu bytes, mode=%s bin13[%i]\n", total_received, config->mode ? "trace" : "histogram", buffer[13]);
+        return true;
+    } 
+	
+    return false;
+}
+
+
+bool RedPitayaDigitizer::SendCommand(RP_Command_t cmd, uint64_t value) {
+    if (sock == -1) {
+        if (debug) fprintf(stderr, "** ERROR: SendCommand failed: Invalid socket\n");
+        return false;
+    }
+
+    uint8_t cmd_code = static_cast<uint8_t>(cmd);
+	printf("SendCommand Initial value %li \n", value);
+    uint64_t command = ((uint64_t)cmd_code << 60) | ((uint64_t)value & 0x0FFFFFFFFFFFFFFFULL);
+    ssize_t size = send(sock, &command, sizeof(command), MSG_NOSIGNAL);
+    if (size != sizeof(command)) {
+        if (debug) fprintf(stderr, "** ERROR: could not send command %u: %s\n", cmd_code, strerror(errno));
+        return false;
+    }
+
+    
+    switch (cmd) {
+    	case RP_Command_t::CMD_STOP:
+        	printf("Sent stop command\n");
+            break;
+        case RP_Command_t::CMD_START:
+            printf("Sent start command\n");
+            break;
+        case RP_Command_t::CMD_CLEAN:
+            printf("Sent clean command\n");
+            break;
+        case RP_Command_t::CMD_DATA_RATE:
+            printf("Sent rate command: %li Hz\n", value);
+            break;
+        case RP_Command_t::CMD_MODE:
+			config->mode = (RP_Mode_t)value;
+            printf("Sent mode command: %s\n", value == 0 ? "histogram" : "trace");
+            break;
+        case RP_Command_t::CMD_THR:
+            printf("Sent threshold command: %li\n", value);
+            break;
+		case RP_Command_t::CMD_DATA_SIZE:
+            printf("Sent RecordLength command: %li\n", value);
+            break;	
+        default:
+            printf("Sent unknown command: %u\n", cmd_code);
+            break;
+	}
+    
+    return true;
+}
+
+bool RedPitayaDigitizer::SetMode(RP_Mode_t mode){
+	
+	config->mode = (RP_Mode_t)mode;
+	SendCommand(CMD_MODE, mode);
+	
+	return true;
+}

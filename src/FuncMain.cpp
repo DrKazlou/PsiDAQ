@@ -15,7 +15,6 @@
 #include <TVirtualX.h> 
 #include <X11/Xatom.h> 
 
-
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -78,19 +77,20 @@ void SetIcon(TGMainFrame *fMain, TString filename){
 }
 
 
-bool ParseConfigFile(const std::string& filename, DeviceType AcqMode, N957MCAConfig *Ncfg, DT5770DigiConfig *Scfg, DT5720DigiConfig *Dcfg, V1730DigiConfig *Vcfg, Bool_t debugEnabled) {
+bool ParseConfigFile(const std::string& filename, DeviceType AcqMode, N957MCAConfig *Ncfg, DT5770DigiConfig *Scfg, DT5720DigiConfig *Dcfg, V1730DigiConfig *Vcfg, RPDigiConfig *RPcfg, Bool_t debugEnabled) {
     std::ifstream file(filename);
     if (!file.is_open()) {
         if (debugEnabled) printf("ParseConfigFile: Unable to open %s\n", filename.c_str());
         return false;
     }
 	
-	char DigiName[5][13] = {"Simulate", "N957", "DT5770", "DT5720", "V1730"}; 
+	char DigiName[6][13] = {"Simulate", "N957", "DT5770", "DT5720", "V1730", "RedPitaya"}; 
     std::string line;
     bool inN957Section = false;
 	bool inDT5770Section = false;
     bool inDT5720Section = false;
 	bool inV1730Section = false;
+	bool inRedPitayaSection = false;
 	
     while (std::getline(file, line)) {
         // Remove leading/trailing whitespace and comments
@@ -108,24 +108,35 @@ bool ParseConfigFile(const std::string& filename, DeviceType AcqMode, N957MCACon
 			inDT5770Section = false;
             inDT5720Section = false;
 			inV1730Section = false;
+			inRedPitayaSection = false;
             continue;
 		} else if (line == "@DT5770") {
             inN957Section = false;
 			inDT5770Section = true;
             inDT5720Section = false;
 			inV1730Section = false;
+			inRedPitayaSection = false;
             continue;
         } else if (line == "@DT5720") {
             inN957Section = false;
 			inDT5770Section = false;
             inDT5720Section = true;
 			inV1730Section = false;
+			inRedPitayaSection = false;
             continue;
         } else if (line == "@V1730") {
             inN957Section = false;
 			inDT5770Section = false;
             inDT5720Section = false;
 			inV1730Section = true;
+			inRedPitayaSection = false;
+            continue;
+        } else if (line == "@RedPitaya") {
+            inN957Section = false;
+			inDT5770Section = false;
+            inDT5720Section = false;
+			inV1730Section = false;
+			inRedPitayaSection = true;
             continue;
         }
 
@@ -133,7 +144,8 @@ bool ParseConfigFile(const std::string& filename, DeviceType AcqMode, N957MCACon
         if ((AcqMode == DeviceType::N957 && !inN957Section) ||
 			(AcqMode == DeviceType::DT5770 && !inDT5770Section) ||
             (AcqMode == DeviceType::DT5720 && !inDT5720Section) ||
-		   	(AcqMode == DeviceType::V1730 && !inV1730Section) ) {
+		   	(AcqMode == DeviceType::V1730 && !inV1730Section) || 
+		    (AcqMode == DeviceType::RedPitaya && !inRedPitayaSection)) {
             continue;
         }
 		
@@ -282,19 +294,48 @@ bool ParseConfigFile(const std::string& filename, DeviceType AcqMode, N957MCACon
 					for (int i = 0; i<Vcfg->Nch; i++)
  	                	Vcfg->thr[i] = std::stoul(values[0]);
                 }
-            }
+            }if (AcqMode == DeviceType::RedPitaya && inRedPitayaSection) {
+                if (!RPcfg) {
+                    if (debugEnabled) printf("ParseConfigFile: Rcfg not initialized for RedPitaya\n");
+                    continue;
+                }
+				
+                if (key == "IP") {
+					strcpy(RPcfg->ip_address, values[0].c_str()); 
+                    if (debugEnabled) printf("value %s IP:%s\n",values[0].c_str(), RPcfg->ip_address);
+                } else if (key == "TCP_PORT") {
+                    RPcfg->port = std::stoi(values[0]);
+					if (debugEnabled) printf("value %i TCP_PORT:%i\n", std::stoi(values[0]), RPcfg->port);
+                } else if (key == "N_CH") {
+				    RPcfg->Nch = std::stoi(values[0]);
+				}else if (key == "Polarity") {
+					if(values[0] == "NEGATIVE") RPcfg->Polarity = NEGATIVE_POLARITY;
+					else if(values[0] == "POSITIVE") RPcfg->Polarity = POSITIVE_POLARITY;
+				}else if (key == "RecordLength") {
+                    RPcfg->RecordLength = std::stoi(values[0]);
+					if (debugEnabled) printf("value %i RecordLength:%i \n",std::stoi(values[0]), RPcfg->RecordLength);
+                } else if (key == "Threshold") {
+                    if (values.size()==1 || RPcfg->Nch!=(int)(values.size())){
+						for (int i = 0; i<RPcfg->Nch; i++)
+                    		RPcfg->thr[i] = std::stoul(values[0]);
+					}else{	
+						for (int i = 0; i<RPcfg->Nch; i++)
+                    		RPcfg->thr[i] = std::stoul(values[i]);
+						
+					}
+                } 
+			}
         }
     }
 	
     file.close();
     if (debugEnabled) printf("ParseConfigFile: Successfully parsed %s for %s mode\n",
                                 filename.c_str(), DigiName[(int)AcqMode]);
-	//printf("port %i thr %i BLDIM %i Mode %i \n", Ncfg->port, Ncfg->thr, Ncfg->BLDIM, Ncfg->ControlMode);
-    return true;
+	return true;
 }
 
 void CalcParams(std::vector<Double_t>& signal, Int_t polarity, 
-                Int_t psdBin, TH1D* h_ampl, TH1D* h_integral, TH1D* h_psd,
+                Int_t psdBin, TH1D* h_average, TH1D* h_ampl, TH1D* h_integral, TH1D* h_psd,
                 TH2D* h_psd_ampl, TH2D* h_psd_int) {
 	if (signal.empty()) return;
 	//BL subtraction
@@ -313,6 +354,8 @@ void CalcParams(std::vector<Double_t>& signal, Int_t polarity,
                                      : *std::max_element(signal.begin(), signal.end());
     int peak_pos = std::distance(signal.begin(), (polarity == -1) ? std::min_element(signal.begin(), signal.end())
                                                                    : std::max_element(signal.begin(), signal.end()));
+	
+	//printf("pol %i ampl : %0.2f max_pos %i \n", polarity, peak, peak_pos);
     h_ampl->Fill(TMath::Abs(peak));
 		
     // Calculate integral 
@@ -341,6 +384,50 @@ void CalcParams(std::vector<Double_t>& signal, Int_t polarity,
     if (h_psd_ampl)	h_psd_ampl->Fill(TMath::Abs(peak), psd);
     if (h_psd_int)	h_psd_int->Fill(integral, psd);
 		
+	if (h_average){
+		
+		if (h_average->GetEntries()==0){
+			for (int i = 0; i < static_cast<int>(signal.size()); ++i)
+				h_average->SetBinContent(i+1, signal[i]/peak);
+			h_average->SetEntries(1);
+		}
+		else{
+			int nTrace = h_average->GetEntries();
+			for (int i = 0; i < static_cast<int>(signal.size()); ++i){
+				double prev_val = h_average->GetBinContent(i+1);
+				
+				h_average->SetBinContent(i+1, (prev_val * nTrace + signal[i]/peak)/(nTrace+1));
+			}	
+			h_average->SetEntries(nTrace + 1);
+			h_average->Scale((double)(1/h_average->GetBinContent(h_average->GetMaximumBin())));
+		}
+	
+	}
+	
+		
+}
+
+void CalcTimeDiff(std::vector<ProcessedEvent> events, TH1D* h_dt, bool sortFlag) {
+    if (sortFlag) {
+        std::sort(events.begin(), events.end(), [](const ProcessedEvent& a, const ProcessedEvent& b) {
+            return a.timestamp < b.timestamp;
+        });
+    }
+
+    std::vector<ProcessedEvent> ch0, ch1;
+    for (const auto& evt : events) {
+        if (evt.channel == 0) {
+            ch0.push_back(evt);
+        } else if (evt.channel == 1) {
+            ch1.push_back(evt);
+        }
+    }
+
+    size_t n = std::min(ch0.size(), ch1.size());
+	
+    for (size_t i = 0; i < n; ++i) {
+        h_dt->Fill(static_cast<double>(ch1[i].timestamp - ch0[i].timestamp));
+    }
 }
 ///CAEN N957 MCA
 
@@ -696,15 +783,16 @@ void FillHitPattern(const std::vector<ProcessedEvent>& events, TH2D* h_xy, uint6
 
 
 void UpdateCanvas(TCanvas* canvas, TStopwatch& stopwatch, TGLabel* TimingLabel[], double TimingValue[], Bool_t checkVP[4],
-                  Bool_t checkStates[12], Bool_t radioStates[12], Bool_t byChannel,
-                  TH1D* h_trace[2][4][MAX_CH], TH1D* h_ampl[2][MAX_CH], TH1D* h_integral[2][MAX_CH], TH1D* h_charge[2][MAX_CH], TH1D* h_psd[2][MAX_CH],
-                  TH2D* h_psd_ampl[2][MAX_CH], TH2D* h_psd_int[2][MAX_CH], TH1D* h_det, TH1D* h_counts, TH1D* h_layers, TH2D* h_xy, int Board, int Ch2D, Bool_t debugEnabled, Bool_t showStats, Bool_t& canvasNeedsUpdate,
-                  std::vector<bool>& drawChannels) {
-    stopwatch.Start(kTRUE);
-	if (debugEnabled) printf("UpdateCanvas: %s Channels: %li\n", canvasNeedsUpdate ? "update is required":"no needs to update", drawChannels.size());
+                  Bool_t checkStates[14], Bool_t radioStates[14], Bool_t byChannel,
+                  TH1D* h_trace[2][4][MAX_CH], TH1D* h_average[2][MAX_CH], TH1D* h_ampl[2][MAX_CH], TH1D* h_integral[2][MAX_CH], TH1D* h_charge[2][MAX_CH], TH1D* h_psd[2][MAX_CH],
+                  TH2D* h_psd_ampl[2][MAX_CH], TH2D* h_psd_int[2][MAX_CH], TH1D* h_det, TH1D* h_counts, TH1D* h_layers, TH2D* h_xy, TH1D* h_dt, int Board, int Ch2D, Bool_t debugEnabled, 
+				  Bool_t showStats, Bool_t& canvasNeedsUpdate, std::vector<bool>& drawChannels) {
+	
+stopwatch.Start(kTRUE);
+if (debugEnabled) printf("UpdateCanvas: %s Channels: %li\n", canvasNeedsUpdate ? "update is required":"no needs to update", drawChannels.size());
 		
 gStyle->SetOptStat(showStats ? 1111 : 0);
-Bool_t fBL_CUT = checkStates[6];	
+Bool_t fBL_CUT = checkStates[7];	
 int b = Board; 	
 Int_t selectedType = -1;	
 	
@@ -719,7 +807,7 @@ if (canvasNeedsUpdate) {
         Int_t activePads = 0;
 
         if (byChannel) {
-            for (int i = 0; i < 12; i++) if (checkStates[i] && i!=6) activePads++; //BL_CUT = 6
+            for (int i = 0; i < 14; i++) if (checkStates[i] && i!=7) activePads++; //BL_CUT = 7
             if (activePads == 0) {
                 if (debugEnabled) printf("UpdateCanvas: No histograms selected, showing trace only\n");
                 activePads = 1;
@@ -757,7 +845,7 @@ if(byChannel){
 				if (fBL_CUT) BaseLineCut(h_trace[b][0][i], 20);
 				
 				for (int n = 0; n<4; n++){
-					if (checkVP[n] && h_trace[n][i]){
+					if (checkVP[n]){ 
                 		h_trace[b][n][i]->Draw(first ? "HIST" : "HIST SAME");
                 		first = false;
 					}	
@@ -765,8 +853,18 @@ if(byChannel){
             }
         }
     }
+	if (checkStates[1]) { // Average
+        canvas->cd(pad++);
+		bool first = true;
+        for (size_t i = 0; i < drawChannels.size(); i++) {
+            if (drawChannels[i]) {
+                h_average[b][i]->Draw(first ? "HIST" : "HIST SAME");
+                first = false;
+            }
+        }
+    }
 	
-    if (checkStates[1]) { // Amplitude
+    if (checkStates[2]) { // Amplitude
         canvas->cd(pad++);
 		bool first = true;
         for (size_t i = 0; i < drawChannels.size(); i++) {
@@ -777,7 +875,7 @@ if(byChannel){
         }
     }
 	
-    if (checkStates[2]) { // Integral
+    if (checkStates[3]) { // Integral
         canvas->cd(pad++);
         bool first = true;
         for (size_t i = 0; i < drawChannels.size(); i++) {
@@ -788,7 +886,7 @@ if(byChannel){
         }
     }
 	
-    if (checkStates[3]) { // PSD
+    if (checkStates[4]) { // PSD
         canvas->cd(pad++);
         bool first = true;
         for (size_t i = 0; i < drawChannels.size(); i++) {
@@ -799,21 +897,21 @@ if(byChannel){
         }
     }
 	
-    if (checkStates[4]) {
+    if (checkStates[5]) {
         canvas->cd(pad++);
         h_psd_ampl[b][Ch2D]->Draw("COLZ");
     }
-    if (checkStates[5]) {
+    if (checkStates[6]) {
         canvas->cd(pad++);
         h_psd_int[b][Ch2D]->Draw("COLZ");
     }
 	
-	if (checkStates[7]) { // Det
+	if (checkStates[8]) { // Det
         canvas->cd(pad++);
         h_det->Draw("HIST");
     }
 	
-	if (checkStates[8]) { // Charge
+	if (checkStates[9]) { // Charge
         canvas->cd(pad++);
         bool first = true;
         for (size_t i = 0; i < drawChannels.size(); i++) {
@@ -824,7 +922,7 @@ if(byChannel){
         }
     }
 	
-	if (checkStates[9]) { // Counts
+	if (checkStates[10]) { // Counts
         canvas->cd(pad++);
 		for (size_t i = 0; i < drawChannels.size();i++)
 			if (drawChannels[i]){
@@ -834,7 +932,7 @@ if(byChannel){
         h_counts->Draw("BAR HIST");
     }
 	
-	if (checkStates[10]) { // Layers
+	if (checkStates[11]) { // Layers
         canvas->cd(pad++);
 		for (size_t i = 0; i < drawChannels.size();i++)
 			if (drawChannels[i]){
@@ -844,7 +942,7 @@ if(byChannel){
         h_layers->Draw("BAR HIST");
     }
 	
-	if (checkStates[11]) { // XY Hit pattern 8x8 matrix
+	if (checkStates[12]) { // XY Hit pattern 8x8 matrix
 		canvas->cd(pad++);
 		TPad *p_ad = (TPad*)canvas->GetPrimitive(Form("cData_%i",pad-1));
 		Double_t padX1 = p_ad->GetXlowNDC();
@@ -857,6 +955,11 @@ if(byChannel){
         h_xy->Draw("COLZ");
 		h_xy->GetXaxis( )->SetLabelSize(0.08);
 		h_xy->GetYaxis( )->SetLabelSize(0.08);
+    }
+	
+	if (checkStates[13]) { // Time Difference
+        canvas->cd(pad++);
+		h_dt->Draw("HIST");
     }
 	
 }else {

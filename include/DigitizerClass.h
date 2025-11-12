@@ -1,7 +1,15 @@
 #ifndef DIGITIZERCLASS_H
 #define DIGITIZERCLASS_H
 
+#ifndef SOCKET
+#define SOCKET int
+#define INVSOC (-1)
+#endif
+
 #include "FuncMain.h"
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 
 // Abstract base class for CAEN digitizers
 
@@ -38,6 +46,8 @@ public:
     virtual bool WriteRegister(uint32_t address, uint32_t data) = 0; // Write register
 	virtual bool ReadData(std::vector<ProcessedEvent> &evts) = 0; // New unified read interface
 	
+	virtual bool SendCommand(RP_Command_t cmd, uint64_t value = 0) = 0; // for RedPitaya
+	virtual bool SetMode(RP_Mode_t mode) = 0; // for RedPitaya 
 	
     int GetHandle() const { return handle; }
     DeviceType GetMode() const { return mode; }
@@ -75,6 +85,8 @@ public:
     bool WriteRegister(uint32_t address, uint32_t data) override {return false;}
 	bool ReadData(std::vector<ProcessedEvent> &evts) override; 
 	
+	bool SendCommand(RP_Command_t cmd, uint64_t value = 0) override {return false;}
+	bool SetMode(RP_Mode_t mode) override{return false;}
 };
 
 class DT5770Digitizer : public Digitizer {
@@ -114,6 +126,9 @@ public:
     bool WriteRegister(uint32_t address, uint32_t data) override {return false;}
 	bool ReadData(std::vector<ProcessedEvent> &evts) override;
 	
+	bool SendCommand(RP_Command_t cmd, uint64_t value = 0) override {return false;}
+	bool SetMode(RP_Mode_t mode) override{return false;}
+	
 };
 
 class DT5720Digitizer : public Digitizer {
@@ -148,6 +163,8 @@ public:
     bool WriteRegister(uint32_t address, uint32_t data) override {return false;}
 	bool ReadData(std::vector<ProcessedEvent> &evts) override; 
 	
+	bool SendCommand(RP_Command_t cmd, uint64_t value = 0) override {return false;}
+	bool SetMode(RP_Mode_t mode) override{return false;}
 };
 
 class V1730Digitizer : public Digitizer {
@@ -189,6 +206,45 @@ public:
     bool ReadRegister(uint32_t address, uint32_t* data) override;
     bool WriteRegister(uint32_t address, uint32_t data) override;
 	bool ReadData(std::vector<ProcessedEvent> &evts) override; 
+	
+	bool SendCommand(RP_Command_t cmd, uint64_t value = 0) override {return false;}
+	bool SetMode(RP_Mode_t mode) override{return false;}
+};
+
+class RedPitayaDigitizer : public Digitizer {
+private:
+    RPDigiConfig* config;
+    uint32_t* buffer; // Readout buffer
+    SOCKET sock; // TCP socket
+
+public:
+    RedPitayaDigitizer(WindowMain* w, RPDigiConfig* cfg);
+    ~RedPitayaDigitizer() override;
+
+    bool Init() override;
+    void Close() override;
+    bool Program() override {return false;}
+    void* GetBuffer() const override { return buffer; }
+    void* GetEvent() const override { return nullptr; } // Not used for Red Pitaya
+    void* GetWaveforms() const override { return nullptr; } // Not used for Red Pitaya
+    void FreeBuffer() override;
+    void FreeEvent() override {}
+    void FreeWaveforms() override {}
+    
+    // V1730-specific methods (not supported by Red Pitaya)
+    void GetTemperature(uint32_t temp_arr[]) override {}
+    bool SetAcquisitionMode(CAEN_DGTZ_DPP_AcqMode_t AcqMode) override { return false; }
+    bool SetInputRange(int channel, CAEN_DGTZ_InputRange_t range) override { return false; }
+    bool SetPulsePolarity(int channel, CAEN_DGTZ_PulsePolarity_t polarity) override { return false; }
+    bool SetRecordLength(uint32_t length, int channel) override { return false; }
+    bool SetPreTriggerSize(int channel, uint32_t size) override { return false; }
+    bool SetDCOffset(int channel, uint32_t offset) override { return false; }
+    bool ReadRegister(uint32_t address, uint32_t* data) override { return false; }
+    bool WriteRegister(uint32_t address, uint32_t data) override { return false; }
+    bool ReadData(std::vector<ProcessedEvent> &evts) override;
+	
+	bool SendCommand(RP_Command_t cmd, uint64_t value = 0) override;
+	bool SetMode(RP_Mode_t mode) override;
 };
 
 #endif // DIGITIZERCLASS_H

@@ -32,7 +32,7 @@
 WindowMain::WindowMain() : fMain(nullptr), fEmbCanvas(nullptr), fCanvas(nullptr),
                           fMenuBar(nullptr), fMenuFile(nullptr),
                           fMenuOptions(nullptr), fDrawTimer(nullptr), fDAQTimer(nullptr), fStopwatch(),
-                          fSignalDialog(nullptr), fIsRunning(kFALSE),
+                          fSimulateDialog(nullptr), fIsRunning(kFALSE),
 						  fIsClosing(kFALSE),fInit(kFALSE), 
 						  fParams{-1, 1.0, 1000, 10.0, 100.0, 0, 10},
                           fUpdateInterval(500), fPSDbin(10), fBoard(0), fCh2D(0), fTimerValue(300),
@@ -63,7 +63,7 @@ WindowMain::WindowMain() : fMain(nullptr), fEmbCanvas(nullptr), fCanvas(nullptr)
 
     fRootFile = nullptr;
     fTree = nullptr;
-    fTrace = nullptr;
+    tTrace = nullptr;
     fStopWriting = false;
     							  
     fMain = new TGMainFrame(gClient->GetRoot(), 1600, 880);
@@ -109,6 +109,7 @@ WindowMain::WindowMain() : fMain(nullptr), fEmbCanvas(nullptr), fCanvas(nullptr)
 	fCBDeviceType->AddEntry("CAEN DT5770", 2);						  
 	fCBDeviceType->AddEntry("CAEN DT5720", 3);
 	fCBDeviceType->AddEntry("CAEN V1730S", 4);
+	fCBDeviceType->AddEntry("RedPitaya", 5);						  
     fCBDeviceType->Select(0); // Default to Simulated
 	fDeviceType = DeviceType::Simulated;						  
     fCBDeviceType->Connect("Selected(Int_t)", "WindowMain", this, "HandleAcqMode()");
@@ -166,16 +167,16 @@ fTab->Connect("Selected(Int_t)", "WindowMain", this, "HandleTab(Int_t)");
 
 // All channels on single pad
 TGCompositeFrame* fCFChannels = fTab->AddTab("Channels");
-const char* cbLabels[] = {"Trace", "Amplitude", "Integral", "PSD", "PSD vs Ampl", "PSD vs Int", "BL_CUT", "Det", "Ql", "Counts", "Layers", "XY"};
+const char* cbLabels[] = {"Trace", "Average", "Amplitude", "Integral", "PSD", "PSD vs Ampl", "PSD vs Int", "BL_CUT", "Det", "Ql", "Counts", "Layers", "XY", "dT"};
 TGVerticalFrame* fLVF = new TGVerticalFrame(fCFChannels, 10, 10);
 TGVerticalFrame* fRVF = new TGVerticalFrame(fCFChannels, 10, 10);							
 							  
-for (int i = 0; i < 12; i++) {
-    fCBHistoTypes[i] = new TGCheckButton(i<6 ? fLVF: fRVF, cbLabels[i], i);
+for (int i = 0; i < 14; i++) {
+    fCBHistoTypes[i] = new TGCheckButton(i<7 ? fLVF: fRVF, cbLabels[i], i);
     fCBHistoTypes[i]->Connect("Toggled(Bool_t)", "WindowMain", this, "HandleCheckButton()");
     fCBHistoTypes[i]->SetEnabled(0); // Disabled until acquisition starts
 	fCheckStates[i] = kFALSE; 
-    (i<6 ? fLVF: fRVF)->AddFrame(fCBHistoTypes[i], new TGLayoutHints(kLHintsTop | kLHintsLeft, 5, 5, 5, 5));
+    (i<7 ? fLVF: fRVF)->AddFrame(fCBHistoTypes[i], new TGLayoutHints(kLHintsTop | kLHintsLeft, 5, 5, 5, 5));
 }
 //fCBHistoTypes[0]->SetState(kButtonDown); // Show Trace ON by default
 //fCheckStates[0] = kTRUE;
@@ -271,11 +272,18 @@ const char *trgr_label[] = {"                                                  A
  		for (int i = 0; i < MAX_CH; i++) {
 			for (int n = 0; n < 4; n++) 
         		h_trace[b][n][i] = new TH1D(Form("h_trace%d_%d_%d", b, n, i), Form("B%i_N%d_CH[%d] Trace;Time (ns);Amplitude (arb. units)", b, n, i), fParams.nSamples, 0.0, total_time);
-		       
+		      
+			h_average[b][i] = new TH1D(Form("h_average%d_%d", b, i), Form("B[%d] CH%d Average Trace;Time (ns);Counts", b, i), fParams.nSamples, 0.0, total_time);
 			h_ampl[b][i] = new TH1D(Form("h_ampl%d_%d", b, i), Form("B[%i] CH[%d] Amplitude;Amplitude (arb. units);Counts", b, i), 1000, 0.0, 1.0);
         	h_integral[b][i] = new TH1D(Form("h_integral%d_%d", b, i), Form("B[%i] CH[%d] Integral;Integral (arb. units);Counts", b, i), 1000, 0.0, 1000.0);
 			h_charge[b][i] = new TH1D(Form("h_charge%d_%d", b, i), Form("B[%i] CH[%d] Charge;Charge (arb. units);Counts", b, i), 1000, 0.0, 32768);
         	h_psd[b][i] = new TH1D(Form("h_psd%d_%d", b, i), Form("B[%i] CH[%d] PSD Histogram;PSD (arb. units);Counts", b, i), 1000, -1.0, 1.0);
+			
+			h_trace[b][0][i]->SetLineColor(color[i]);
+			h_average[b][i]->SetLineColor(color[i]);
+			h_ampl[b][i]->SetLineColor(color[i]);
+			h_integral[b][i]->SetLineColor(color[i]);
+			h_psd[b][i]->SetLineColor(color[i]);
 			
 			h_psd_ampl[b][i] = new TH2D(Form("h_psd_ampl%d_%d", b, i), Form("B[%i] CH[%d] PSD vs Amplitude;Amplitude (arb. units);PSD value", b, i), 100, 0.0, 1.0, 100, -1.0, 1.0);
     		h_psd_int[b][i] = new TH2D(Form("h_psd_int%d_%d", b, i), Form("B[%i] CH[%d] PSD vs Integral;Integral (arb. units);PSD value", b, i), 100, 0.0, 1000.0, 100, -1.0, 1.0);
@@ -306,7 +314,9 @@ const char *trgr_label[] = {"                                                  A
 							  
 	//for (Int_t i=0; i<8; i++)
 	//		h_xy->Fill(xlabel[i], ylabel[i], 0);
-							  
+	h_dt = new TH1D("h_dt", "Time Difference [Ch1-Ch0];Time, [ns?];Counts, N", 1000, 0, 1000);
+	h_dt->SetLineColor(kBlue);					  
+								  
     fDrawTimer = new TTimer();
 	fDAQTimer = new TTimer();							  
    							  
@@ -359,7 +369,7 @@ WindowMain::~WindowMain() {
         fTree = nullptr;
     }
 
-    delete fTrace;
+    delete tTrace;
 	
 	// Clean up histograms
 	for (int b = 0; b < 2; b++) {
@@ -370,7 +380,11 @@ WindowMain::~WindowMain() {
             		h_trace[b][n][i] = nullptr;
         		}
 			}
-        	if (h_ampl[b][i]) {
+			if (h_average[b][i]) {
+            	delete h_average[b][i];
+            	h_average[b][i] = nullptr;
+        	}
+			if (h_ampl[b][i]) {
             	delete h_ampl[b][i];
             	h_ampl[b][i] = nullptr;
         	}
@@ -407,8 +421,16 @@ WindowMain::~WindowMain() {
         delete h_layers;
         h_layers = nullptr;
     }
+	if (h_xy) {
+        delete h_xy;
+        h_xy = nullptr;
+    }
+	if (h_dt) {
+        delete h_dt;
+        h_dt = nullptr;
+    }
 	
-    if (fDrawTimer) {
+	if (fDrawTimer) {
         fDrawTimer->Stop();
         delete fDrawTimer;
         fDrawTimer = nullptr;
@@ -430,8 +452,6 @@ WindowMain::~WindowMain() {
         delete fMain;
         fMain = nullptr;
     }
-	
-	//delete fMain;
 
 }
 
@@ -559,6 +579,7 @@ void WindowMain::HandleMenu(Int_t id) {
 						if (h_counts) h_counts->Write();
     					if (h_layers) h_layers->Write();  
 						if (h_xy) h_xy->Write();  
+						if (h_dt) h_dt->Write();  
 						
                         fCanvas->Write();
                         file->Close();
@@ -612,9 +633,9 @@ void WindowMain::HandleMenu(Int_t id) {
                 if (IsDebugEnabled()) printf("HandleMenu: Generate Signal disabled in digi mode\n");
                 return;
             }
-            if (!fSignalDialog) {
+            if (!fSimulateDialog) {
                 if (IsDebugEnabled()) printf("Opening signal dialog\n");
-                fSignalDialog = new WindowGenerator(gClient->GetRoot(), this);
+                fSimulateDialog = new WindowGenerator(gClient->GetRoot(), this);
             }
             break;
 		case M_OPTIONS_LOGIC:
@@ -711,11 +732,11 @@ void WindowMain::HandleNumEntryThr(Long_t) {
         if (IsDebugEnabled()) printf("HandleNumEntryThr: SetLLD to %ld\n", ne->GetIntNumber());
     }
 	
+	int ch = id - 12; // id = 12 + n
+	if (IsDebugEnabled())printf("Thr %i : %li \n",ch, ne->GetIntNumber());	
+	
     if (fDeviceType == DeviceType::DT5720) {
-		int ch = id - 12; // id = 12 + n
 		Dcfg.thr[ch] = ne->GetIntNumber();
-		if (IsDebugEnabled())printf("Thr %i : %li \n",ch, ne->GetIntNumber());	
-		
 		Int_t p = Dcfg.PulsePolarity[ch] == CAEN_DGTZ_TriggerOnRisingEdge ? 1 : -1;  // to correctly handle both polarity
 		if (IsDebugEnabled()) printf(" Trigger for CH[%i] will be: %i  (cal_thr[%i]: %d)\n", ch, Dcfg.cal_thr[ch] + p * Dcfg.thr[ch], ch, Dcfg.cal_thr[ch]); 
 		
@@ -727,6 +748,10 @@ void WindowMain::HandleNumEntryThr(Long_t) {
 		}
 	}	
 	
+	if (fDeviceType == DeviceType::RedPitaya) {
+		RPcfg.thr[ch] = ne->GetIntNumber();
+		fDigitizer[0]->SendCommand(CMD_THR, (RPcfg.thr[0]<<0) | (RPcfg.thr[1]<<16)| (RPcfg.thr[2]<<32) | (RPcfg.thr[3]<<48) );
+	}	
 }
 
 void WindowMain::HandleNumEntryDCOffset(Long_t){
@@ -745,6 +770,20 @@ void WindowMain::HandleNumEntryDCOffset(Long_t){
 	}
 
 }
+
+void WindowMain::HandleNumEntryDataRate(Long_t){
+	TGNumberEntry *ne = (TGNumberEntry *) gTQSender;
+	Int_t id = ne->WidgetId();
+	
+	RPcfg.data_rate = ne->GetIntNumber(); 
+	if (IsDebugEnabled())printf("RedPitaya Server data sending rate : %li id(%i)\n", ne->GetIntNumber(), id);	
+	
+	std::lock_guard<std::mutex> lock(fDigitizerMutex);
+	fDigitizer[0]->SendCommand(CMD_DATA_RATE, RPcfg.data_rate);
+
+}
+
+
 
 void WindowMain::ModifyHistograms(int b, int ch) {
 	std::lock_guard<std::mutex> lock(fHistMutex);
@@ -816,6 +855,18 @@ void WindowMain::UpdateHistograms() {
 			ChargeLimit[i] = 32768;
 			nBinsPSD[i] = 500;
 		}
+	}if (fDeviceType == DeviceType::RedPitaya){
+		H_CH = RPcfg.Nch;
+		Ymin = -8192; Ymax = 400;
+		for (int i = 0; i<H_CH; i++){
+			nBinsTrace[i] = RPcfg.RecordLength;
+			TraceLength[i] = RPcfg.RecordLength * BIN_WIDTH_REDPITAYA;
+			nBinsAmpl[i] = 8192;
+			AmplLimit[i] = 8192;
+			nBinsIntegral[i] = 1000;
+			IntegralLimit[i] = 100000;
+			nBinsPSD[i] = 500;
+		}
 	}	
 	
     {
@@ -844,6 +895,13 @@ void WindowMain::UpdateHistograms() {
 						h_trace[b][n][i]->GetYaxis()->SetRangeUser(Ymin, Ymax);
            		     	h_trace[b][n][i]->GetXaxis()->SetRangeUser(0, TraceLength[i]);
 					}
+					
+					if (h_average[b][i]) {
+               		 	h_average[b][i]->Reset();
+            	    	h_average[b][i]->SetBins(nBinsTrace[i], 0.0, TraceLength[i]);
+            		} else {
+                		h_average[b][i] = new TH1D(Form("h_average%d_%d", b, i), Form("B[%d] CH%d Average Trace;Time (ns);Counts", b, i), nBinsTrace[i], 0.0, TraceLength[i]);
+					}   	h_average[b][i]->SetLineColor(color[i]);
 
             		if (h_integral[b][i]) {
                		 	h_integral[b][i]->Reset();
@@ -905,7 +963,7 @@ void WindowMain::HandleAcqMode() {
     fDeviceType = (DeviceType)cb->GetSelected();
     if (IsDebugEnabled()) printf("HandleAcqMode: Acquisition mode set to %s \n", DigiName[(int)fDeviceType]);
 	
-    ParseConfigFile("Config.txt", fDeviceType, &Ncfg, &Scfg, &Dcfg, &Vcfg[0], IsDebugEnabled());
+    ParseConfigFile("Config.txt", fDeviceType, &Ncfg, &Scfg, &Dcfg, &Vcfg[0], &RPcfg, IsDebugEnabled());
 	Vcfg[1] = Vcfg[0];
 	if (Vcfg[0].NB==2) Vcfg[1].IsMaster = false;
 	
@@ -920,23 +978,27 @@ void WindowMain::HandleAcqMode() {
         	fDigitizer[b] = new V1730Digitizer(this, &Vcfg[b]);
 			fDigitizer[b]->SetDebug(IsDebugEnabled());
 		}		
+	}if (fDeviceType == DeviceType::RedPitaya){ 
+		RPcfg.mode = MODE_HIST;
+        fDigitizer[0] = new RedPitayaDigitizer(this, &RPcfg);	
+		
+		printf("Mode %i Thr: [%li][%li][%li][%li]\n", RPcfg.mode, RPcfg.thr[0], RPcfg.thr[1], RPcfg.thr[2], RPcfg.thr[3]);
 	}	
     
 	fDigitizer[0]->SetDebug(IsDebugEnabled());
-  	
-	for (int i = 0; i<12; i++){
-		fCBHistoTypes[i]->SetEnabled(fDeviceType != DeviceType::N957 || (i==1 && fDeviceType == DeviceType::N957) || (i==7 && fDeviceType == DeviceType::DT5770));
+  	//2 - Ampl, 8 - Det
+	for (int i = 0; i<14; i++){
+		fCBHistoTypes[i]->SetEnabled(fDeviceType != DeviceType::N957 || (i==2 && fDeviceType == DeviceType::N957) || (i==8 && fDeviceType == DeviceType::DT5770));
 		
 		if(i==0){
 			if (fDeviceType != DeviceType::N957)fCBHistoTypes[i]->SetState(kButtonDown);
 			fCheckStates[i] = fDeviceType != DeviceType::N957 ? true : false;
 		}
-		else if(i==1){
-			fCBHistoTypes[i]->SetState(fDeviceType == DeviceType::N957 ? kButtonDown : kButtonUp);
-			fCheckStates[i] = fDeviceType == DeviceType::N957 ? true : false;
+		else if(i==2){
+			fCBHistoTypes[i]->SetState((fDeviceType == DeviceType::N957 || fDeviceType == DeviceType::RedPitaya) ? kButtonDown : kButtonUp);
+			fCheckStates[i] = (fDeviceType == DeviceType::N957 || fDeviceType == DeviceType::RedPitaya) ? true : false;
 		}
-		
-		else if(i>1){
+		else if(i==1 || i>2){
 			if (fDeviceType != DeviceType::N957) fCBHistoTypes[i]->SetState(kButtonUp);
 			fCheckStates[i] = false;
 		}	
@@ -1004,12 +1066,12 @@ void WindowMain::HandleAcqMode() {
 				
         fHFrameEnableCH = new TGHorizontalFrame(vFrameDigi, 200, 40);
         for (int n = 0; n < 2; n++) {
-            fCheckEnableCH[n] = new TGCheckButton(fHFrameEnableCH, Form("CH%d", n), 20 + n); 
-            fCheckEnableCH[n]->SetTextColor(p_color[n]); // CH0 blue, CH1 red
-			fCheckEnableCH[n]->SetState(kButtonDown); 
+            fChDraw[n] = new TGCheckButton(fHFrameEnableCH, Form("CH%d", n), 20 + n); 
+            fChDraw[n]->SetTextColor(p_color[n]); // CH0 blue, CH1 red
+			fChDraw[n]->SetState(kButtonDown); 
 			fDrawChannels.push_back(true);
-			fCheckEnableCH[n]->Connect("Clicked()", "WindowMain", this, "DoCheckBox()");
-            fHFrameEnableCH->AddFrame(fCheckEnableCH[n], new TGLayoutHints(kLHintsLeft, 5, 5, 5, 5));
+			fChDraw[n]->Connect("Clicked()", "WindowMain", this, "DoCheckBox()");
+            fHFrameEnableCH->AddFrame(fChDraw[n], new TGLayoutHints(kLHintsLeft, 5, 5, 5, 5));
         }
         vFrameDigi->AddFrame(fHFrameEnableCH, new TGLayoutHints(kLHintsTop | kLHintsCenterX, 5, 5, 5, 5));
 
@@ -1089,16 +1151,16 @@ void WindowMain::HandleAcqMode() {
 
         
         for (int i = 0; i < Vcfg[0].Nch; i++) {
-            fCheckEnableCH[i] = new TGCheckButton(i < (int)(Vcfg[0].Nch/2) ? vFrameLeftPart : vFrameRightPart, Form("CH%i", i), 20+i);
-            fCheckEnableCH[i]->SetTextColor(p_color[i]);
+            fChDraw[i] = new TGCheckButton(i < (int)(Vcfg[0].Nch/2) ? vFrameLeftPart : vFrameRightPart, Form("CH%i", i), 20+i);
+            fChDraw[i]->SetTextColor(p_color[i]);
             if (i < Vcfg[0].Nch) {
-                fCheckEnableCH[i]->SetState(Vcfg[0].ChannelMask & (1 << i) ? kButtonDown : kButtonUp);
+                fChDraw[i]->SetState(Vcfg[0].ChannelMask & (1 << i) ? kButtonDown : kButtonUp);
 				fDrawChannels.push_back(Vcfg[0].ChannelMask & (1 << i) ? true : false);
             } else {
-                fCheckEnableCH[i]->SetState(kButtonDisabled);
+                fChDraw[i]->SetState(kButtonDisabled);
             }
-            fCheckEnableCH[i]->Connect("Clicked()", "WindowMain", this, "DoCheckBox()");
-            (i < (int)(Vcfg[0].Nch/2) ? vFrameLeftPart : vFrameRightPart)->AddFrame(fCheckEnableCH[i], new TGLayoutHints(kLHintsTop | kLHintsLeft, 2, 2, 2, 2));
+            fChDraw[i]->Connect("Clicked()", "WindowMain", this, "DoCheckBox()");
+            (i < (int)(Vcfg[0].Nch/2) ? vFrameLeftPart : vFrameRightPart)->AddFrame(fChDraw[i], new TGLayoutHints(kLHintsTop | kLHintsLeft, 2, 2, 2, 2));
         }
 		
 		vFrameLeftPart->Resize();
@@ -1131,6 +1193,44 @@ void WindowMain::HandleAcqMode() {
 			vFrameDigi->AddFrame(hf_temp[b], new TGLayoutHints(kLHintsTop | kLHintsLeft, 5, 5, 5, 5));
 		}
 		
+	}else if (fDeviceType == DeviceType::RedPitaya) {
+						
+		TGLabel* fLDataRate = new TGLabel(vFrameDigi, "Sending data rate: Hz");
+        vFrameDigi->AddFrame(fLDataRate, new TGLayoutHints(kLHintsTop | kLHintsLeft, 5, 5, 5, 5));
+        fRPNumEntry[0] = new TGNumberEntry(vFrameDigi, RPcfg.data_rate, 5, 10, TGNumberFormat::kNESInteger,// id = 10
+                                         TGNumberFormat::kNEANonNegative, TGNumberFormat::kNELLimitMinMax, 1, 500);
+        fRPNumEntry[0]->Connect("ValueSet(Long_t)", "WindowMain", this, "HandleNumEntryDataRate(Long_t)");
+        vFrameDigi->AddFrame(fRPNumEntry[0], new TGLayoutHints(kLHintsTop | kLHintsExpandX, 5, 5, 5, 5));	
+		
+		fHFrameEnableCH = new TGHorizontalFrame(vFrameDigi, 200, 40);
+        for (int n = 0; n < RPcfg.Nch; n++) {
+            fChDraw[n] = new TGCheckButton(fHFrameEnableCH, Form("CH%d", n), 20 + n); 
+            fChDraw[n]->SetTextColor(p_color[n]); // CH0 blue, CH1 red
+			fChDraw[n]->SetState(kButtonDown); 
+			fDrawChannels.push_back(true);
+			fChDraw[n]->Connect("Clicked()", "WindowMain", this, "DoCheckBox()");
+            fHFrameEnableCH->AddFrame(fChDraw[n], new TGLayoutHints(kLHintsLeft, 5, 5, 5, 5));
+        }
+        vFrameDigi->AddFrame(fHFrameEnableCH, new TGLayoutHints(kLHintsTop | kLHintsCenterX, 5, 5, 5, 5));
+		
+		fLabelThr = new TGLabel(vFrameDigi, "RedPitaya Thresholds:");
+        vFrameDigi->AddFrame(fLabelThr, new TGLayoutHints(kLHintsTop | kLHintsCenterX, 5, 5, 5, 5));
+        fHFrameThr = new TGHorizontalFrame(vFrameDigi, 200, 40);
+        for (int n = 0; n < RPcfg.Nch; n++) {
+            fNumEntryThr[n] = new TGNumberEntry(fHFrameThr, RPcfg.thr[n], 5, 2 + n + 10, TGNumberFormat::kNESInteger,
+                                                TGNumberFormat::kNEANonNegative, TGNumberFormat::kNELLimitMinMax, 0, 8192);
+            fNumEntryThr[n]->Connect("ValueSet(Long_t)", "WindowMain", this, "HandleNumEntryThr(Long_t)");
+            fHFrameThr->AddFrame(fNumEntryThr[n], new TGLayoutHints(kLHintsTop | kLHintsExpandX, 5, 5, 5, 5));
+        }
+        vFrameDigi->AddFrame(fHFrameThr, new TGLayoutHints(kLHintsTop | kLHintsExpandX, 5, 5, 5, 5));
+			
+		const char *RP_rb_labels[] = {"HIST", "TRACE"};	
+		for (int i = 0; i<2; i++){
+			fRBMode[i] = new TGRadioButton(vFrameDigi, RP_rb_labels[i], 10+i);
+    		fRBMode[i]->Connect("Clicked()", "WindowMain", this, "HandleRadioButton()");
+			vFrameDigi->AddFrame(fRBMode[i], new TGLayoutHints(kLHintsTop | kLHintsLeft, 5, 5, 5, 5));
+		}
+		fRBMode[0]->SetState(kButtonDown); // MODE_HIST ON by default
 	}	
 	else {
         fLabelThr = nullptr;
@@ -1218,6 +1318,9 @@ void WindowMain::DoCheckBox() {
     }
 		
 	if (id>=20 && id<36){
+		if (fDeviceType == DeviceType::RedPitaya){
+			printf("part to send  command  to change trigger on server part --What?-- \n");
+		}
 		fDrawChannels[id-20] = cb->GetState() == kButtonDown ? true : false;
 		fCanvasNeedsUpdate = kTRUE;
 	}
@@ -1259,7 +1362,7 @@ void WindowMain::DoSetVal() {
 		std::lock_guard<std::mutex> lock(fHistMutex);	
 	
     	UpdateCanvas(fCanvas, fStopwatch, fTimingLabel, fTimingValue, fCheckVP, fCheckStates, fRadioStates, fDrawingStyle,
-        	         h_trace, h_ampl, h_integral, h_charge, h_psd, h_psd_ampl, h_psd_int, h_det, h_counts, h_layers, h_xy,
+        	         h_trace, h_average, h_ampl, h_integral, h_charge, h_psd, h_psd_ampl, h_psd_int, h_det, h_counts, h_layers, h_xy, h_dt,
 					 fBoard, fCh2D, IsDebugEnabled(), IsShowStats(), fCanvasNeedsUpdate, fDrawChannels);
 	
 	}
@@ -1342,8 +1445,8 @@ if (fSaveRawData) {
             if (IsDebugEnabled()) printf("InitRootFile: Existing ROOT file closed\n");
         }
 
-        delete fTrace;
-        fTrace = nullptr;
+        delete tTrace;
+        tTrace = nullptr;
 
         // Open or create the new ROOT file
         fRootFile = new TFile(fOutputFileName.c_str(), "RECREATE"); // Use RECREATE to start fresh
@@ -1360,13 +1463,15 @@ if (fSaveRawData) {
         // Create a new TTree
         fTree = new TTree("RawData", "RawData");
 		fTree->SetAutoSave(0); // Disable automatic saving to prevent cycles
-        fTrace = new std::vector<uint16_t>();
+        tTrace = new std::vector<int16_t>();
 
         // Define branches
-        fTree->Branch("EventCounter", &fEventCounter, "EventCounter/i");
-        fTree->Branch("Channel", &fChannel, "Channel/I");
-        fTree->Branch("TimeStamp", &fTimeStamp, "TimeStamp/i");
-        fTree->Branch("Trace", "std::vector<uint16_t>", &fTrace);
+        fTree->Branch("EventCounter", &tEventCounter, "EventCounter/i");
+		fTree->Branch("Board", &tBoard, "Board/I");
+        fTree->Branch("Channel", &tChannel, "Channel/I");
+		fTree->Branch("TimeStamp", &tTimeStamp, "TimeStamp/L");
+        fTree->Branch("Trace", "std::vector<int16_t>", &tTrace);
+		fTree->Branch("Charge", &tCharge, "Charge/I");	
         
     } else {
        if (fRootFile) {
@@ -1383,8 +1488,8 @@ if (fSaveRawData) {
             if (IsDebugEnabled()) printf("InitRootFile: ROOT file closed\n");
         }
 
-        delete fTrace;
-        fTrace = nullptr;
+        delete tTrace;
+        tTrace = nullptr;
     }
 }
 
@@ -1407,11 +1512,13 @@ void WindowMain::WriteToRootFile() {
             }
 			
             // Fill the TTree
-            fEventCounter = data.eventCounter;
-            fChannel = data.channel;
-            fTimeStamp = data.timestamp;
-            *fTrace = std::move(data.trace);
-            fTree->Fill();
+            tEventCounter = data.eventCounter;
+			tBoard = data.board;
+            tChannel = data.channel;
+            tTimeStamp = data.timestamp;
+			tCharge = data.charge;
+            *tTrace = std::move(data.trace);
+			fTree->Fill();
 
             // Periodically write to disk to prevent data loss
             if (fTree->GetEntries() % 1000 == 0) {
@@ -1499,14 +1606,19 @@ void WindowMain::UpdateCountRateLabel() {
 			TString crStr = TString::Format("Trg. Rate: %.2f Hz", fSignalCount[0][0] / elapsedTime);
 			fTrgRateLabel[0]->SetText(crStr + GetStatistic());
 		}
+		else if (fDeviceType == DeviceType::RedPitaya){
+			fTrgRateLabel[0]->SetText(GetStatistic());
+		}
 		else 	
 			fTrgRateLabel[0]->SetText(rateStr[0]);
 							  
         if (IsDebugEnabled()) {
-			if (fDeviceType != DeviceType::V1730)
-				printf("\n UpdateCountRateLabel: %s\n", rateStr[0].Data());
-			else
+			if (fDeviceType == DeviceType::V1730 && fDeviceType != DeviceType::RedPitaya)
 				printf("\n UpdateCountRateLabel: B[0] %s\n B[1] %s\n", rateStr[0].Data(), rateStr[1].Data());
+			else if (fDeviceType == DeviceType::RedPitaya)
+				printf("\n UpdateCountRateLabel: [%s]\n", GetStatistic().Data());
+			else
+				printf("\n UpdateCountRateLabel: %s\n", rateStr[0].Data());
 		}
     }
 		
@@ -1568,7 +1680,7 @@ void WindowMain::AcquisitionThread() {
 					
                 			eventData.trace.resize(evt.trace.size());
                 			for (size_t j = 0; j < evt.trace.size(); ++j) {
-								eventData.trace[j] = static_cast<uint16_t>(evt.trace[j]);
+								eventData.trace[j] = static_cast<int16_t>(evt.trace[j]);
                 			}
 					                
                 			fDataQueue.push(std::move(eventData));
@@ -1597,12 +1709,16 @@ void WindowMain::AcquisitionThread() {
 					fAnalysisQueue.push(Evts[0]);
 		
 		        	fAnalysisQueueCond.notify_one();
-				if (IsDebugEnabled()) printf("AcquisitionThread: Data in queue Evts[0][0].trace[13] : %0.2f\n", Evts[0][0].trace[13]);
+				if (IsDebugEnabled()) {
+					printf("AcquisitionThread[hasData]: Data in queue Evts[0][0].trace[13] : %0.2f\n", Evts[0][0].trace[13]);
+					//for (size_t i = 0; i<Evts[0].size(); i++)
+					//	printf("AcquisitionThread[hasData]: Trace[%li] (13): %0.2f\n", i, Evts[0][i].trace[13]);
+				}					   
 			}
 			auto end = std::chrono::high_resolution_clock::now();
             fTimingValue[1] = std::chrono::duration<double, std::milli>(end - start).count();
 			           
-			if (fDeviceType == DeviceType::V1730 && fCheckStates[11] ) {
+			if (fDeviceType == DeviceType::V1730 && fCheckStates[12] ) {
 				auto start = std::chrono::high_resolution_clock::now();
 				{
                 	std::lock_guard<std::mutex> lock(fCoincidenceQueueMutex);
@@ -1645,7 +1761,10 @@ void WindowMain::AnalysisThread() {
             auto end = std::chrono::high_resolution_clock::now();
             fTimingValue[2] = std::chrono::duration<double, std::milli>(end - start).count();
         }
-				
+		
+		if (fDeviceType == DeviceType::V1730 && fCheckStates[13])
+			CalcTimeDiff(eventsToProcess, h_dt, false);
+		
         for (const auto &evt : eventsToProcess) {
 			std::vector<Double_t> traceCopy = evt.trace; // Create a non-const copy
 						
@@ -1661,7 +1780,7 @@ void WindowMain::AnalysisThread() {
             	for (Int_t i = 0; i < fParams.nSamples && i < static_cast<Int_t>(traceCopy.size()); ++i) 
                		h_trace[0][0][ch]->SetBinContent(i + 1, traceCopy[i]);
             	
-            	CalcParams(traceCopy, evt.polarity, fPSDbin, h_ampl[0][ch], h_integral[0][ch], h_psd[0][ch], h_psd_ampl[0][ch], h_psd_int[0][ch]);
+            	CalcParams(traceCopy, evt.polarity, fPSDbin, fCheckStates[1] ? h_average[0][ch]:nullptr, h_ampl[0][ch], h_integral[0][ch], h_psd[0][ch], h_psd_ampl[0][ch], h_psd_int[0][ch]);
 				totalProcessed++;
 			} else if (fDeviceType == DeviceType::N957) {
             	std::lock_guard<std::mutex> lock(fHistMutex);
@@ -1683,8 +1802,9 @@ void WindowMain::AnalysisThread() {
 				for (Int_t j = 0; j < static_cast<Int_t>(evt.det.size()); ++j) 
 					h_det->SetBinContent(j + 1, evt.det[j]);
 								
-				CalcParams(traceCopy, evt.polarity, fPSDbin, h_ampl[0][evt.channel], h_integral[0][evt.channel], h_psd[0][evt.channel],
-                       evt.channel == fCh2D ? h_psd_ampl[0][evt.channel] : nullptr, evt.channel == fCh2D ? h_psd_int[0][evt.channel] : nullptr);
+				CalcParams(traceCopy, evt.polarity, fPSDbin, fCheckStates[1] ? h_average[0][evt.channel]:nullptr, 
+						   h_ampl[0][evt.channel], h_integral[0][evt.channel], h_psd[0][evt.channel],
+                       	   evt.channel == fCh2D ? h_psd_ampl[0][evt.channel] : nullptr, evt.channel == fCh2D ? h_psd_int[0][evt.channel] : nullptr);
 				totalProcessed++;
 				
         	} else if (fDeviceType == DeviceType::DT5720) {
@@ -1694,8 +1814,9 @@ void WindowMain::AnalysisThread() {
             	for (Int_t j = 0; j < static_cast<Int_t>(traceCopy.size()); ++j) {
                 	h_trace[0][0][evt.channel]->SetBinContent(j + 1, traceCopy[j]);
             	}
-            	CalcParams(traceCopy, evt.polarity, fPSDbin, h_ampl[0][evt.channel], h_integral[0][evt.channel], h_psd[0][evt.channel],
-                       evt.channel == fCh2D ? h_psd_ampl[0][evt.channel] : nullptr, evt.channel == fCh2D ? h_psd_int[0][evt.channel] : nullptr);
+            	CalcParams(traceCopy, evt.polarity, fPSDbin, fCheckStates[1] ? h_average[0][evt.channel]:nullptr, 
+						   h_ampl[0][evt.channel], h_integral[0][evt.channel], h_psd[0][evt.channel],
+                       	   evt.channel == fCh2D ? h_psd_ampl[0][evt.channel] : nullptr, evt.channel == fCh2D ? h_psd_int[0][evt.channel] : nullptr);
 				totalProcessed++;
 				
 			} else if (fDeviceType == DeviceType::V1730) {
@@ -1706,11 +1827,30 @@ void WindowMain::AnalysisThread() {
                 	h_trace[evt.board][0][evt.channel]->SetBinContent(j + 1, traceCopy[j]);
             	}
 				h_charge[evt.board][evt.channel]->Fill(evt.charge);
-            	CalcParams(traceCopy, evt.polarity, fPSDbin, h_ampl[evt.board][evt.channel], h_integral[evt.board][evt.channel], h_psd[evt.board][evt.channel],
-                       evt.channel == fCh2D ? h_psd_ampl[evt.board][evt.channel] : nullptr, evt.channel == fCh2D ? h_psd_int[evt.board][evt.channel] : nullptr);
+            	CalcParams(traceCopy, evt.polarity, fPSDbin, fCheckStates[1] ? h_average[0][evt.channel]:nullptr, 
+						   h_ampl[evt.board][evt.channel], h_integral[evt.board][evt.channel], h_psd[evt.board][evt.channel],
+                       	   evt.channel == fCh2D ? h_psd_ampl[evt.board][evt.channel] : nullptr, evt.channel == fCh2D ? h_psd_int[evt.board][evt.channel] : nullptr);
 				totalProcessed++;
 				
-        	}
+        	}else if (fDeviceType == DeviceType::RedPitaya) {
+								
+            	std::lock_guard<std::mutex> lock(fHistMutex);
+				if (RPcfg.mode == MODE_TRACE){
+					h_trace[0][0][evt.channel]->Reset();
+					for (Int_t j = 0; j < static_cast<Int_t>(traceCopy.size()); ++j) 
+                		h_trace[0][0][evt.channel]->SetBinContent(j + 1, traceCopy[j]);
+					
+					CalcParams(traceCopy, evt.polarity, fPSDbin, fCheckStates[1] ? h_average[0][evt.channel]:nullptr, 
+						   h_ampl[0][evt.channel], h_integral[0][evt.channel], h_psd[0][evt.channel],
+                       	   evt.channel == fCh2D ? h_psd_ampl[0][evt.channel] : nullptr, evt.channel == fCh2D ? h_psd_int[0][evt.channel] : nullptr);
+					
+				}else if (RPcfg.mode == MODE_HIST){	
+            		h_ampl[0][evt.channel]->Reset();
+					for (Int_t j = 0; j < static_cast<Int_t>(traceCopy.size()); ++j) 
+                		h_ampl[0][evt.channel]->SetBinContent(j + 1, traceCopy[j]);
+				}	
+				totalProcessed++;
+			}
 			
     	}
 	}	
@@ -1733,7 +1873,7 @@ void WindowMain::CoincidenceThread() {
 			auto end = std::chrono::high_resolution_clock::now();
             fTimingValue[4] = std::chrono::duration<double, std::milli>(end - start).count();
         }
-        if (fDeviceType == DeviceType::V1730 && fCheckStates[11]) {
+        if (fDeviceType == DeviceType::V1730 && fCheckStates[12]) {
             std::lock_guard<std::mutex> lock(fHistMutex);
             FillHitPattern(eventsToProcess, h_xy, 1000); // 1 us = 1000 ns, charge threshold = 100
         }
@@ -1755,7 +1895,7 @@ void WindowMain::UpdateCanvasPeriodically() {
 	std::lock_guard<std::mutex> lock(fHistMutex);	
 		
     UpdateCanvas(fCanvas, fStopwatch, fTimingLabel, fTimingValue, fCheckVP, fCheckStates, fRadioStates, fDrawingStyle, 
-                  h_trace, h_ampl, h_integral, h_charge, h_psd, h_psd_ampl, h_psd_int, h_det, h_counts, h_layers, h_xy,
+                  h_trace, h_average, h_ampl, h_integral, h_charge, h_psd, h_psd_ampl, h_psd_int, h_det, h_counts, h_layers, h_xy, h_dt,
 				  fBoard, fCh2D, IsDebugEnabled(), IsShowStats(), fCanvasNeedsUpdate, fDrawChannels);
 }
 
@@ -1773,7 +1913,7 @@ void WindowMain::HandleTab(Int_t id) {
 	std::lock_guard<std::mutex> lock(fHistMutex);	
 	
     UpdateCanvas(fCanvas, fStopwatch, fTimingLabel, fTimingValue, fCheckVP, fCheckStates, fRadioStates, fDrawingStyle,
-                 h_trace, h_ampl, h_integral, h_charge, h_psd, h_psd_ampl, h_psd_int, h_det, h_counts, h_layers, h_xy,
+                 h_trace, h_average, h_ampl, h_integral, h_charge, h_psd, h_psd_ampl, h_psd_int, h_det, h_counts, h_layers, h_xy, h_dt,
 				 fBoard, fCh2D, IsDebugEnabled(), IsShowStats(), fCanvasNeedsUpdate, fDrawChannels);
 }
 
@@ -1794,7 +1934,7 @@ void WindowMain::HandleCheckButton() {
 	std::lock_guard<std::mutex> lock(fHistMutex);
 			
     UpdateCanvas(fCanvas, fStopwatch, fTimingLabel, fTimingValue, fCheckVP, fCheckStates, fRadioStates, kTRUE, // Always by channel in Channels tab
-                 h_trace, h_ampl, h_integral, h_charge, h_psd, h_psd_ampl, h_psd_int, h_det, h_counts, h_layers, h_xy, 
+				 h_trace, h_average, h_ampl, h_integral, h_charge, h_psd, h_psd_ampl, h_psd_int, h_det, h_counts, h_layers, h_xy, h_dt, 
 				 fBoard, fCh2D, IsDebugEnabled(), IsShowStats(), fCanvasNeedsUpdate, fDrawChannels);
 }
 
@@ -1808,20 +1948,32 @@ void WindowMain::HandleRadioButton() {
         printf("Error: Canvas is null\n");
         return;
     }
-		
-    for (int i = 0; i < 7; i++){// be carefull with that absolute numbers		
-		fRadioStates[i] = (i == id);
-		if (IsDebugEnabled()) printf(" RB[%i] %s ", i, fRadioStates[i]?"true":"false");
-        fRBHistoTypes[i]->SetState(i==id ? kButtonDown : kButtonUp);
+	//types of histograms
+	if (id < 10){	
+    	for (int i = 0; i < 7; i++){// be carefull with that absolute numbers		
+			fRadioStates[i] = (i == id);
+			if (IsDebugEnabled()) printf(" RB[%i] %s ", i, fRadioStates[i]?"true":"false");
+       		fRBHistoTypes[i]->SetState(i==id ? kButtonDown : kButtonUp);
+		}	
+		if (IsDebugEnabled()) printf(" \n");
+		fCanvasNeedsUpdate = kTRUE;
+	}//radiobuttons for RedPiatya Mode
+	else {
+		if (id == 10){
+			fRBMode[1]->SetState(rb->GetState() == kButtonUp ? kButtonDown : kButtonUp);
+			fDigitizer[0]->SendCommand(CMD_MODE, MODE_HIST);
+			fDigitizer[0]->SetMode(MODE_HIST);
+		}
+		if (id == 11){
+			fRBMode[0]->SetState(rb->GetState() == kButtonUp ? kButtonDown : kButtonUp);
+			fDigitizer[0]->SetMode(MODE_TRACE);
+		}
 	}	
-	if (IsDebugEnabled()) printf(" \n");
-	
-	fCanvasNeedsUpdate = kTRUE;
-	
+		
 	std::lock_guard<std::mutex> lock(fHistMutex);
 	
     UpdateCanvas(fCanvas, fStopwatch, fTimingLabel, fTimingValue, fCheckVP, fCheckStates, fRadioStates, kFALSE, // Always by type in Types tab
-                  h_trace, h_ampl, h_integral, h_charge, h_psd, h_psd_ampl, h_psd_int, h_det, h_counts, h_layers, h_xy, 
+                  h_trace, h_average, h_ampl, h_integral, h_charge, h_psd, h_psd_ampl, h_psd_int, h_det, h_counts, h_layers, h_xy, h_dt, 
 				  fBoard, fCh2D, IsDebugEnabled(), IsShowStats(), fCanvasNeedsUpdate, fDrawChannels);
 }
 
@@ -1866,7 +2018,7 @@ const int N = MAX_CH/2;
 
 void WindowMain::ClearDrawing() {
     int B_CH = fDeviceType == DeviceType::V1730 ? Vcfg[0].NB : 1;
-	int dumm[5] = {1, 1, 1, 2, Vcfg[0].Nch};
+	int dumm[6] = {1, 1, 1, 2, Vcfg[0].Nch, RPcfg.Nch};
 	int N_CH = dumm[(int)fDeviceType];
 	
 	if (IsDebugEnabled()) printf("ClearDrawing: Resetting histograms %i\n", N_CH);
@@ -1883,6 +2035,7 @@ void WindowMain::ClearDrawing() {
 	if (fDeviceType != DeviceType::N957){
 		for (int b = 0; b<B_CH; b++)
 			for (int i = 0; i<N_CH; i++){
+				h_average[b][i]->Reset();
     			h_integral[b][i]->Reset();
     			h_psd[b][i]->Reset();
 				h_psd_ampl[b][i]->Reset();
@@ -1899,8 +2052,13 @@ void WindowMain::ClearDrawing() {
 		h_counts->Reset();
     	h_layers->Reset();
 		h_xy->Reset();	
+		h_dt->Reset();	
 	}	
 	
+	if (fDeviceType == DeviceType::RedPitaya)
+			fDigitizer[0]->SendCommand(CMD_CLEAN);
+		
+		
 	fElapsedTimer.Stop();
     fElapsedTimer.Reset();
 	fCountRateStopwatch.Stop();
@@ -1910,7 +2068,7 @@ void WindowMain::ClearDrawing() {
 		
 	
     UpdateCanvas(fCanvas, fStopwatch, fTimingLabel, fTimingValue, fCheckVP, fCheckStates, fRadioStates, fDrawingStyle,
-                  h_trace, h_ampl, h_integral, h_charge, h_psd, h_psd_ampl, h_psd_int, h_det, h_counts, h_layers, h_xy,
+                  h_trace, h_average, h_ampl, h_integral, h_charge, h_psd, h_psd_ampl, h_psd_int, h_det, h_counts, h_layers, h_xy, h_dt,
 				  fBoard, fCh2D, IsDebugEnabled(), IsShowStats(), fCanvasNeedsUpdate, fDrawChannels);
 }
 
@@ -1964,6 +2122,9 @@ void WindowMain::StartDrawing() {
 			//
         	CAEN_DGTZ_SWStartAcquisition(fDigitizer[0]->GetHandle());
 		}
+		if (fDeviceType == DeviceType::RedPitaya)
+			fDigitizer[0]->SendCommand(CMD_START);
+		
 		// Initialize ROOT file and start writing thread if saving is enabled
         if (fSaveRawData) {
             InitRootFile();
@@ -1985,7 +2146,7 @@ void WindowMain::StartDrawing() {
         try {
             fAcquisitionThread = std::thread(&WindowMain::AcquisitionThread, this);
     		fAnalysisThread = std::thread(&WindowMain::AnalysisThread, this);
-			if(fDeviceType == DeviceType::V1730 && fCheckStates[11])
+			if(fDeviceType == DeviceType::V1730 && fCheckStates[12])
 				fCoincidenceThread = std::thread(&WindowMain::CoincidenceThread, this);
 			
         } catch (const std::exception& e) {
@@ -2059,6 +2220,8 @@ void WindowMain::StopDrawing() {
 				printf("B[%i] SN: %i Stoped\n", b, Vcfg[b].SerialNumber);
 			}
 		}
+		if (fDeviceType == DeviceType::RedPitaya)
+			fDigitizer[0]->SendCommand(CMD_STOP);
 		
 		// Stop and clean up the writing thread
         if (fSaveRawData) {
@@ -2082,8 +2245,8 @@ void WindowMain::StopDrawing() {
                 fTree = nullptr;
                 if (IsDebugEnabled()) printf("StopDrawing: ROOT file closed\n");
             }
-            delete fTrace;
-            fTrace = nullptr;
+            delete tTrace;
+            tTrace = nullptr;
         }
 		
     } else {
@@ -2136,10 +2299,10 @@ void WindowMain::StopSignalGeneration() {
     } 
 }
 
-void WindowMain::SignalDialogClosed() {
-    if (IsDebugEnabled()) printf("SignalDialogClosed: Dialog closed\n");
-    fSignalDialog = nullptr;
-}
+//void WindowMain::SignalDialogClosed() {
+//    if (IsDebugEnabled()) printf("SignalDialogClosed: Dialog closed\n");
+//    fSimulateDialog = nullptr;
+//}
 
 void WindowMain::UpdateSignalParameters(const SignalParameters& params) {
     std::lock_guard<std::mutex> lock(fQueueMutex);
@@ -2176,6 +2339,11 @@ void WindowMain::UpdateSignalParameters(const SignalParameters& params) {
 			if (fDeviceType == DeviceType::Simulated && i == 0)
 				h_trace[0][0][i]->GetYaxis()->SetRangeUser(fParams.polarity == -1 ? -1.1 : -0.1, fParams.polarity == -1 ? 0.1 : 1.1);
 			
+			if (fCheckStates[1]) {
+        		h_average[0][i]->Reset();
+            	h_average[0][i]->SetBins(fParams.nSamples, 0.0, fParams.nSamples * fParams.sampleWidth);
+            	h_average[0][i]->GetYaxis()->SetRangeUser(fParams.polarity == -1 ? -1.1 : -0.1, fParams.polarity == -1 ? 0.1 : 1.1);
+        	}
        	}	
     }
 	

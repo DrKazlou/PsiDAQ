@@ -45,12 +45,27 @@ N_BOARDS           1
 
 N_CH               4
 RecordLength       400 200 
-#Polarity          NEGATIVE
-Polarity           POSITIVE
+Polarity          NEGATIVE
+#Polarity           POSITIVE
 
 DCOffset           20000
 Threshold          800
-InputRange         0_5						#0.5 or 2.0 Vpp	
+InputRange         2_0						#0.5 or 2.0 Vpp	
 
 @V1730
+##################################
+##################################
+@RedPitaya
+
+IP 					134.176.17.136
+TCP_PORT 			4000
+N_CH                4
+
+RecordLength        128  					#1 bin = 8 ns; 128 = 1024 ns 
+Polarity          NEGATIVE
+#Polarity           POSITIVE
+
+Threshold           280 60 60 60				# threshold in ADC channels
+
+@RedPitaya
 ##################################

@@ -27,6 +27,7 @@
 #define BIN_WIDTH_DT5770 6.4
 #define BIN_WIDTH_DT5720 4
 #define BIN_WIDTH_V1730 2
+#define BIN_WIDTH_REDPITAYA 8
 
 //DT5770 part
 // The maximum number of bits for the histograms
@@ -40,7 +41,7 @@
 #define AUTOSET_VALUE       (-1)    // The value used for Autoset of parameters
 
 
-enum class DeviceType{Simulated, N957, DT5770, DT5720, V1730};
+enum class DeviceType{Simulated, N957, DT5770, DT5720, V1730, RedPitaya};
 
 
 struct DAC_Calibration_data{
@@ -199,6 +200,37 @@ struct V1730DigiConfig{
     }
 };
 
+enum RP_Mode_t {
+    MODE_HIST = 0,
+    MODE_TRACE = 1
+};
+
+enum RP_Polarity_t {
+    POSITIVE_POLARITY = 0,
+    NEGATIVE_POLARITY = 1
+};
+
+enum RP_Command_t {
+    CMD_STOP = 0,    // Stop data acquisition
+    CMD_START = 1,   // Start data acquisition
+    CMD_CLEAN = 2,   // Reset/Clean device
+    CMD_DATA_RATE = 3,    // Set data sending rate
+    CMD_MODE = 4,    // Set mode (0: histogram, 1: trace)
+    CMD_THR = 5,      // Set threshold for triggered data
+	CMD_DATA_SIZE = 6	
+};
+
+struct RPDigiConfig {
+	int Nch = 2;
+    char ip_address[20];
+    uint16_t port = 4000;
+	int data_rate = 1;
+	uint32_t buffer_size = 8194; // 2 + HIST_BINS (8192)
+	int RecordLength = 128;
+	uint64_t thr[4] = {0}; // currently in Volts
+	RP_Mode_t mode = MODE_HIST; 
+	RP_Polarity_t Polarity = NEGATIVE_POLARITY;
+};
 
 struct SignalParameters {
     Int_t polarity;        // Polarity: +1 or -1
@@ -222,7 +254,7 @@ struct ProcessedEvent {
 	int16_t charge; 
 // for DT5770 internal MCA histogram
 	std::vector<uint32_t> det; 
-    uint32_t timestamp;
+    uint64_t timestamp;
     uint32_t eventCounter;
 // 1 for positive, -1 for negative	
     int polarity; 
@@ -234,16 +266,17 @@ class WindowMain;
 
 ///////////////////
 void SetIcon(TGMainFrame *fMain, TString filename);
-bool ParseConfigFile(const std::string& filename, DeviceType AcqMode, N957MCAConfig *Ncfg, DT5770DigiConfig *Scfg, DT5720DigiConfig *Dcfg, V1730DigiConfig *Vcfg, Bool_t debugEnabled);
+bool ParseConfigFile(const std::string& filename, DeviceType AcqMode, N957MCAConfig *Ncfg, DT5770DigiConfig *Scfg, DT5720DigiConfig *Dcfg, V1730DigiConfig *Vcfg, RPDigiConfig *RPcfg, Bool_t debugEnabled);
 
 void CalcParams(std::vector<Double_t>& signal, Int_t polarity, 
-                Int_t psdBin, TH1D* h_ampl, TH1D* h_integral, TH1D* h_psd,
+                Int_t psdBin, TH1D* h_average, TH1D* h_ampl, TH1D* h_integral, TH1D* h_psd,
                 TH2D* h_psd_ampl, TH2D* h_psd_int);
+
+void CalcTimeDiff(std::vector<ProcessedEvent> events, TH1D* h_dt, bool sortFlag);
 
 void FillHistogram(const std::vector<Double_t>& data, TH1D* h_ampl);
 void SetHistogram(const std::vector<Double_t>& data, TH1D* h_ampl);
 
-//void SetDefaultConfiguration(DT5720DigiConfig* Dcfg);
 
 CAEN_DGTZ_ErrorCode QuitMain(int handle, char* buffer);
 
@@ -255,10 +288,12 @@ void FillHitPattern(const std::vector<ProcessedEvent>& events, TH2D* h_xy, uint6
 
 // !! Finally change that fucking bullshite to some structure !!
 void UpdateCanvas(TCanvas* canvas, TStopwatch& stopwatch, TGLabel* TimingLabel[], double TimingValue[], Bool_t checkVP[4],
-                  Bool_t checkStates[12], Bool_t radioStates[12], Bool_t byChannel,
-                  TH1D* h_trace[2][4][MAX_CH], TH1D* h_ampl[2][MAX_CH], TH1D* h_integral[2][MAX_CH], TH1D* h_charge[2][MAX_CH], TH1D* h_psd[2][MAX_CH],
-                  TH2D* h_psd_ampl[2][MAX_CH], TH2D* h_psd_int[2][MAX_CH], TH1D* h_det, TH1D* h_counts, TH1D* h_layers, TH2D* h_xy, int Board, int Ch2D, Bool_t debugEnabled, Bool_t showStats, Bool_t& canvasNeedsUpdate,
+                  Bool_t checkStates[14], Bool_t radioStates[14], Bool_t byChannel,
+                  TH1D* h_trace[2][4][MAX_CH], TH1D* h_average[2][MAX_CH], TH1D* h_ampl[2][MAX_CH], TH1D* h_integral[2][MAX_CH], TH1D* h_charge[2][MAX_CH], TH1D* h_psd[2][MAX_CH],
+                  TH2D* h_psd_ampl[2][MAX_CH], TH2D* h_psd_int[2][MAX_CH], TH1D* h_det, TH1D* h_counts, TH1D* h_layers, TH2D* h_xy, TH1D* h_dt, 
+				  int Board, int Ch2D, Bool_t debugEnabled, Bool_t showStats, Bool_t& canvasNeedsUpdate,
                   std::vector<bool>& drawChannels);
+
 void GenerateAndQueueSignal(WindowMain* gui, TRandom3& rand);
 
 CAEN_DGTZ_ErrorCode  SwitchOffLogic(int handle, int N_CH);

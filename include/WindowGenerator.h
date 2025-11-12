@@ -35,7 +35,7 @@ public:
     void UpdateTraceLength();
     void HandlePolarity(Int_t id);
     void HandleDist(Int_t id);
-    void Close();
+    void CloseWindow();
 	
 	
 	

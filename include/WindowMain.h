@@ -56,7 +56,8 @@ private:
 	TGVerticalFrame* vFrameDigi;
     TRootEmbeddedCanvas* fEmbCanvas; 
     TCanvas* fCanvas;           
-    TH1D* h_trace[2][4][MAX_CH];               
+    TH1D* h_trace[2][4][MAX_CH];    
+	TH1D* h_average[2][MAX_CH];    
     TH1D* h_ampl[2][MAX_CH];     
     TH1D* h_integral[2][MAX_CH]; 
 	TH1D* h_charge[2][MAX_CH];   
@@ -67,6 +68,7 @@ private:
 	TH1D* h_counts;            
 	TH1D* h_layers;            
 	TH2D* h_xy;               
+	TH1D* h_dt;               
 	
 	TGNumberEntry *fNEMain[5];//, *fNEAxisRange[2][2];
 	TGLabel* fNEMainLabel[5];
@@ -78,17 +80,20 @@ private:
 	TGCheckButton *fCheckSelfTrg[2];
 	TGCheckButton *fCheckCoincidence;
 	//TGCheckButton *fCheckLog[3];
-	TGNumberEntry* fNumEntryThr[2];    // Number entry for DT5720 / N957 thresholds 
+	TGNumberEntry* fNumEntryThr[4];    // Number entry for DT5720 / N957 / RedPitaya thresholds 
 	TGNumberEntry* fNumEntryDCOffset[2];    // Number entry for DT5720 DCOffset
-	TGCheckButton* fCheckEnableCH[MAX_CH];  //Enable channel checkboxes
+	TGCheckButton* fChDraw[MAX_CH];  // channels to draw  checkboxes
 	TGCheckButton* fCVP[4];  //checkboxes for DT5770 Virtual Probes
+	
+	TGNumberEntry* fRPNumEntry[2]; // numentries for RedPitaya: sending rate, smth else for future 
+	TGRadioButton* fRBMode[2]; // radiobuttons for RedPitaya mode 
 	
 	TGLabel *fLabelV1730AcqMode, *fTempLabel[2][MAX_CH/2];
 	TGComboBox* fComboV1730AcqMode;
 		
-    TGCheckButton* fCBHistoTypes[12];
-	TGRadioButton* fRBHistoTypes[12];
-	Bool_t fCheckVP[4], fCheckStates[12], fRadioStates[12];
+    TGCheckButton* fCBHistoTypes[14];
+	TGRadioButton* fRBHistoTypes[14];
+	Bool_t fCheckVP[4], fCheckStates[14], fRadioStates[14];
 	TGTab*	fTab;
 	Bool_t fDrawingStyle;
 	
@@ -100,7 +105,7 @@ private:
     TGPopupMenu* fMenuOptions;   
     TTimer	*fDrawTimer, *fDAQTimer;              // Timer for periodic updates
     TStopwatch fStopwatch;       // Stopwatch for timing UpdateCanvas
-    WindowGenerator* fSignalDialog; // Pointer to signal config dialog
+    WindowGenerator* fSimulateDialog; // Pointer to signal config dialog
 	
     Bool_t fIsRunning;           // Flag to control drawing
     Bool_t fIsClosing;           // Flag to prevent multiple CloseWindow calls
@@ -169,8 +174,8 @@ private:
         uint32_t eventCounter;
         int channel;
 		int board;
-        uint32_t timestamp;
-        std::vector<uint16_t> trace;
+        uint64_t timestamp;
+        std::vector<int16_t> trace;
 		int16_t charge;
     };
 		
@@ -207,10 +212,12 @@ private:
 	std::condition_variable fCoincidenceQueueCond;
 	
     // TTree branch variables
-    uint32_t fEventCounter;
-    int fChannel;
-    uint32_t fTimeStamp;
-    std::vector<uint16_t>* fTrace;
+    uint32_t tEventCounter;
+    int tChannel;
+	int tBoard;
+	int tCharge;
+    uint64_t tTimeStamp;
+    std::vector<int16_t>* tTrace;
 
     void WriteToRootFile(); // Thread function for writing to ROOT file
 
@@ -231,7 +238,7 @@ private:
                             "ROOT macros",   "*.C",
                             "Text files",    "*.[tT][xX][tT]",
                             0,               0 }; 
-	char DigiName[5][13] = {"Simulate", "N957", "DT5770", "DT5720", "V1730"}; 
+	char DigiName[6][13] = {"Simulate", "N957", "DT5770", "DT5720", "V1730", "RedPitaya"}; 
 	Pixel_t p_color[16] = {0x0, 0xff, 0xFF0000, 0x8000, 0xFF00FF, 0x00FFFF, 0xFFA500, 0xEE82EE, // 1 - blue, 2 - red, 3- green, 5 -orange
 							   0xFFC1CC, 0x8080, 0xFFD700, 0x800080, 0x808000, 0xFF7F7F, 0x80, 0xA52A2A};
 	Int_t color[16] = {kBlack, kBlue, kRed, kGreen, kMagenta, kCyan, kOrange, kViolet, kPink, TColor::GetColor(0, 128, 128), TColor::GetColor(255, 215, 0),
@@ -259,6 +266,7 @@ public:
 	void HandleNumEntryPort(Long_t);    
     void HandleNumEntryThr(Long_t);
 	void HandleNumEntryDCOffset(Long_t);
+	void HandleNumEntryDataRate(Long_t);
 	
 	void HandleCheckButton();
 	void HandleRadioButton();
@@ -275,7 +283,7 @@ public:
     void ClearDrawing();
     void StartDrawing();
     void StopDrawing();
-    void SignalDialogClosed();
+    
     
     void StartSignalGeneration();
     void StopSignalGeneration();
@@ -287,9 +295,9 @@ public:
 	
 	N957MCAConfig Ncfg;
 	DT5770DigiConfig Scfg;
-	
 	DT5720DigiConfig Dcfg;
 	V1730DigiConfig Vcfg[2];
+	RPDigiConfig RPcfg;
 	
     // Method to add signal to queue
     void AddSignalToQueue(const std::vector<Double_t>& signal);
@@ -349,6 +357,9 @@ public:
 	
 	//for raw data saving
 	void InitRootFile();
+	//void SignalDialogClosed();
+	
+	void SimulateDialogClosed() {fSimulateDialog = nullptr;}
 	void ParamsDialogClosed() {fParamsDialog = nullptr;}
 	void DT5770ParamsDialogClosed() {fDT5770ParamsDialog = nullptr;}
 	void LogicDialogClosed() {fLogicDialog = nullptr;}

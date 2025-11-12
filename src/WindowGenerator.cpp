@@ -10,7 +10,7 @@ WindowGenerator::WindowGenerator(const TGWindow* p, WindowMain* parent)
     : TGMainFrame(p, 300, 500), fParent(parent), fIsUpdating(false) {
     SetCleanup(kDeepCleanup);
     SetWindowName("Configure Signal Parameters");
-    Connect("CloseWindow()", "WindowGenerator", this, "Close()");
+    Connect("CloseWindow()", "WindowGenerator", this, "CloseWindow()");
 
     TGVerticalFrame* vFrame = new TGVerticalFrame(this, 300, 500);
 
@@ -91,6 +91,7 @@ WindowGenerator::WindowGenerator(const TGWindow* p, WindowMain* parent)
 }
 
 WindowGenerator::~WindowGenerator() {
+	/*
     printf("WindowGenerator::~WindowGenerator: Cleaning up\n");
     if (fParent) {
         fParent->SignalDialogClosed();
@@ -98,6 +99,15 @@ WindowGenerator::~WindowGenerator() {
     } else {
         printf("WindowGenerator::~WindowGenerator: Parent already null\n");
     }
+	*/
+	Cleanup();
+}
+
+
+void WindowGenerator::CloseWindow() {
+    //DeleteWindow();
+	fParent->SimulateDialogClosed();
+    delete this;
 }
 
 void WindowGenerator::HandlePolarity(Int_t id) {
@@ -131,8 +141,4 @@ void WindowGenerator::UpdateParameters() {
 void WindowGenerator::UpdateTraceLength() {
     Double_t traceLength = fEntryNSamples->GetIntNumber() * fEntrySampleWidth->GetNumber();
     fEntryTraceLength->SetNumber(traceLength);
-}
-
-void WindowGenerator::Close() {
-    DeleteWindow();
 }

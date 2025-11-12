@@ -100,27 +100,23 @@ std::vector<Double_t> GenerateSignal(Int_t nSamples, Double_t sampleWidth,
                                                        Int_t polarity, Int_t distMode,
                                                        TRandom3& rand,
                                                        WindowMain* gui) {
-    // Only reset and fill h_trace if it's not nullptr
-    //if (h_trace) {
-    //    h_trace->Reset();
-    //}
+    
     std::vector<Double_t> signal(nSamples, 0.0);
     
     Double_t amplitude = GenerateAmplitude(distMode, rand, gui);
+	Double_t delay = 50.0; // ns
 
     for (Int_t i = 0; i < nSamples; ++i) {
-        Double_t t = i * sampleWidth;
+        Double_t t = i * sampleWidth - delay;
         Double_t s = 0.0;
         if (t >= 0) {
             s = amplitude * (TMath::Exp(-t / tauDecay) - TMath::Exp(-t / tauRise));
         }
+		else
+			s = 0.0;
         s *= polarity;
         s += rand.Gaus(0.0, 0.01);
         signal[i] = s;
-       // if (h_trace) { // Only fill h_trace if it exists
-       //     h_trace->SetBinContent(i + 1, s);
-       // }
-        
     }
 
     return signal;
