@@ -426,7 +426,9 @@ void CalcTimeDiff(std::vector<ProcessedEvent> events, TH1D* h_dt, bool sortFlag)
     size_t n = std::min(ch0.size(), ch1.size());
 	
     for (size_t i = 0; i < n; ++i) {
-        h_dt->Fill(static_cast<double>(ch1[i].timestamp - ch0[i].timestamp));
+		double dt = ch1[i].timestamp > ch0[i].timestamp ? (static_cast<double>(ch1[i].timestamp - ch0[i].timestamp))/1000 : (static_cast<double>(ch0[i].timestamp - ch1[i].timestamp))/-1000;
+        h_dt->Fill(dt);
+		//printf("N(%li) Ch1_time: %ld Ch0_time: %ld dt: %ld double(%0.1f)\n", i, ch1[i].timestamp, ch0[i].timestamp, ch1[i].timestamp - ch0[i].timestamp, dt);
     }
 }
 ///CAEN N957 MCA

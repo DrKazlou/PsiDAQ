@@ -314,7 +314,7 @@ const char *trgr_label[] = {"                                                  A
 							  
 	//for (Int_t i=0; i<8; i++)
 	//		h_xy->Fill(xlabel[i], ylabel[i], 0);
-	h_dt = new TH1D("h_dt", "Time Difference [Ch1-Ch0];Time, [ns?];Counts, N", 1000, 0, 1000);
+	h_dt = new TH1D("h_dt", "Time Difference [Ch1-Ch0];Time, [ns?];Counts, N", 1000, -500, 500);
 	h_dt->SetLineColor(kBlue);					  
 								  
     fDrawTimer = new TTimer();
@@ -717,10 +717,11 @@ void WindowMain::SaveHistoTxt() {
         } else if (IsDebugEnabled()) {
             printf("SaveHistoTxt: No filename selected\n");
         }
-        delete[] fi.fFileTypes;
+       
     } else {
         new TGMsgBox(gClient->GetRoot(), SHTdialog, "Error", "Invalid selection", kMBIconExclamation, kMBOk);
     }
+	
 }
 
 void WindowMain::HandleNumEntryThr(Long_t) {
@@ -1763,7 +1764,7 @@ void WindowMain::AnalysisThread() {
         }
 		
 		if (fDeviceType == DeviceType::V1730 && fCheckStates[13])
-			CalcTimeDiff(eventsToProcess, h_dt, false);
+			CalcTimeDiff(eventsToProcess, h_dt, true);
 		
         for (const auto &evt : eventsToProcess) {
 			std::vector<Double_t> traceCopy = evt.trace; // Create a non-const copy

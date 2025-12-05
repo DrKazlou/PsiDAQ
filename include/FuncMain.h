@@ -195,7 +195,7 @@ struct V1730DigiConfig{
         discr.resize(16, CAEN_DGTZ_DPP_DISCR_MODE_LED);
         cfdd.resize(16, 4); 
         cfdf.resize(16, 1);
-        tvaw.resize(16, 16);
+        tvaw.resize(16, 4); //was 16 // 40 ns = 8ns * 5; (value = 0x5)
         csens.resize(16, 0);
     }
 };

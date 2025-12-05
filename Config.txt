@@ -38,18 +38,18 @@ Threshold 			203 230    				#thresholds for both channels
 ##################################
 @V1730
 
-#PID              15103
-PID               58425
+PID              15103
+#PID               58425
 
 N_BOARDS           1
 
-N_CH               4
-RecordLength       400 200 
+N_CH               2
+RecordLength       200 200 
 Polarity          NEGATIVE
 #Polarity           POSITIVE
 
 DCOffset           20000
-Threshold          800
+Threshold          100
 InputRange         2_0						#0.5 or 2.0 Vpp	
 
 @V1730
@@ -59,13 +59,13 @@ InputRange         2_0						#0.5 or 2.0 Vpp
 
 IP 					134.176.17.136
 TCP_PORT 			4000
-N_CH                4
+N_CH                1
 
 RecordLength        128  					#1 bin = 8 ns; 128 = 1024 ns 
 Polarity          NEGATIVE
 #Polarity           POSITIVE
 
-Threshold           280 60 60 60				# threshold in ADC channels
+Threshold           10 #10 10 10				# threshold in ADC channels
 
 @RedPitaya
 ##################################
